@@ -10,6 +10,10 @@ abstract interface class IChatRepository {
   /// as the app is open.
   Future<void> startInbox({required String coupleId, required String userId});
 
+  /// The phone is back (app resumed, couple key arrived): restart a collecting stream that ended and try
+  /// again the messages that could not be opened before.
+  Future<void> recheckInbox();
+
   /// Sign-out, or the couple ended: stops collecting and wipes the history kept on this phone.
   Future<void> reset();
 

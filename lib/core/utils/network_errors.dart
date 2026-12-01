@@ -25,17 +25,23 @@ bool isNetworkError(Object error) {
       text.contains('Software caused connection abort')) {
     return true;
   }
-  // A PostgrestException carries the HTTP status as its code: 5xx is the
-  // server or a gateway being down, which is worth retrying.
-  final code = _statusCode(error);
-  return code != null && code >= 500 && code < 600;
+  // The server or a gateway being down or overloaded, or a token that is being refreshed, is worth
+  // retrying. Postgrest reports its own codes (PGRST002 schema cache, PGRST003 pool timeout, PGRST301/303
+  // expired JWT) or the HTTP status as `code`; storage errors carry it as `statusCode`.
+  for (final value in [_field(() => (error as dynamic).statusCode), _field(() => (error as dynamic).code)]) {
+    if (value == null) continue;
+    if (const {'PGRST002', 'PGRST003', 'PGRST301', 'PGRST303'}.contains(value)) return true;
+    final status = int.tryParse(value);
+    if (status != null && ((status >= 500 && status < 600) || status == 408)) return true;
+  }
+  return false;
 }
 
-int? _statusCode(Object error) {
+String? _field(Object? Function() read) {
   try {
-    final code = (error as dynamic).code;
-    return code is String ? int.tryParse(code) : (code is int ? code : null);
+    final value = read();
+    return value == null ? null : '$value';
   } catch (_) {
-    return null;
+    return null; // this error type has no such field
   }
 }

@@ -98,6 +98,8 @@ class _FakeChat implements IChatRepository {
 
   @override
   Future<void> startInbox({required String coupleId, required String userId}) async => inboxStarts++;
+  @override
+  Future<void> recheckInbox() async {}
 
   @override
   Future<void> purgeExpired() async => purges++;
