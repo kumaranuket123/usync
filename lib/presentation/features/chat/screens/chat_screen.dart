@@ -1,13 +1,19 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:gal/gal.dart';
 import 'package:get_it/get_it.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../../../core/services/chat_sound.dart';
 import '../../../../core/services/secure_screen.dart';
 import '../../../../core/services/voice_recorder.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -15,6 +21,7 @@ import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/utils/app_snack_bar.dart';
 import '../../../../core/utils/haptic_util.dart';
 import '../../../../domain/entities/chat_message.dart';
+import '../../../../domain/repositories/i_chat_repository.dart';
 import '../../../shared/widgets/loading_dots.dart';
 import '../../../shared/widgets/neon_back_button.dart';
 import '../../auth/bloc/auth_bloc.dart';
@@ -51,6 +58,9 @@ class ChatScreen extends StatelessWidget {
     );
   }
 }
+
+/// The pop when you send (like WhatsApp); one player for the whole chat.
+final _sentSound = ChatSound();
 
 class _Body extends StatefulWidget {
   const _Body();
@@ -297,6 +307,8 @@ class _TimerNoticeLine extends StatelessWidget {
       );
 }
 
+enum _MessageAction { save, deleteForMe, deleteForEveryone }
+
 class _Bubble extends StatelessWidget {
   const _Bubble({super.key, required this.message, required this.state, this.highlighted = false});
   final ChatMessage message;
@@ -379,7 +391,7 @@ class _Bubble extends StatelessWidget {
     HapticUtil.medium();
     final bloc = context.read<ChatBloc>();
     final mine = message.isMine(state.userId);
-    final choice = await showModalBottomSheet<bool>(
+    final choice = await showModalBottomSheet<_MessageAction>(
       context: context,
       backgroundColor: AppColors.bg2,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
@@ -390,11 +402,21 @@ class _Bubble extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (message.canSave)
+                ListTile(
+                  leading: const Icon(Icons.download_outlined, color: AppColors.textPrimary),
+                  title: Text(message.kind == ChatKind.image ? 'Save to gallery' : 'Save voice note', style: AppTextStyles.body),
+                  subtitle: Text(
+                    message.kind == ChatKind.image ? 'A copy on this phone, outside the chat' : 'Choose where to keep it',
+                    style: AppTextStyles.bodyMuted,
+                  ),
+                  onTap: () => Navigator.of(sheet).pop(_MessageAction.save),
+                ),
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: AppColors.textPrimary),
                 title: Text('Delete for me', style: AppTextStyles.body),
                 subtitle: Text('Only removed from this phone', style: AppTextStyles.bodyMuted),
-                onTap: () => Navigator.of(sheet).pop(false),
+                onTap: () => Navigator.of(sheet).pop(_MessageAction.deleteForMe),
               ),
               // Only what you wrote yourself can be taken back from your partner's phone.
               if (mine)
@@ -402,7 +424,7 @@ class _Bubble extends StatelessWidget {
                   leading: const Icon(Icons.delete_forever_outlined, color: AppColors.error),
                   title: const Text('Delete for everyone', style: TextStyle(color: AppColors.error)),
                   subtitle: Text('Removed from both phones', style: AppTextStyles.bodyMuted),
-                  onTap: () => Navigator.of(sheet).pop(true),
+                  onTap: () => Navigator.of(sheet).pop(_MessageAction.deleteForEveryone),
                 ),
               ListTile(
                 leading: const Icon(Icons.close, color: AppColors.textMuted),
@@ -414,7 +436,51 @@ class _Bubble extends StatelessWidget {
         ),
       ),
     );
-    if (choice != null) bloc.add(ChatMessageDeleted(message.id, forEveryone: choice));
+    if (choice == _MessageAction.save) {
+      if (context.mounted) await _saveMedia(context);
+    } else if (choice != null) {
+      bloc.add(ChatMessageDeleted(message.id, forEveryone: choice == _MessageAction.deleteForEveryone));
+    }
+  }
+
+  /// A photo goes to the gallery (album "Usync"); a voice note goes to the share sheet, so the person picks
+  /// Files, Drive and so on. The readable copy is removed again afterwards.
+  Future<void> _saveMedia(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final image = message.kind == ChatKind.image;
+    String? path;
+    try {
+      final bytes = await GetIt.I<IChatRepository>().loadMedia(message);
+      if (bytes == null) {
+        messenger.showSnackBar(appSnackBar(content: Text(image ? 'This photo is not available' : 'This voice note is not available')));
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      path = '${dir.path}/usync_${const Uuid().v4()}.${image ? 'jpg' : 'm4a'}';
+      await File(path).writeAsBytes(bytes, flush: true);
+      if (image) {
+        await Gal.putImage(path, album: 'Usync');
+        messenger.showSnackBar(appSnackBar(content: const Text('Saved to your gallery')));
+      } else {
+        await Share.shareXFiles([XFile(path, mimeType: 'audio/mp4')]);
+      }
+    } on GalException catch (e) {
+      messenger.showSnackBar(appSnackBar(
+        content: Text(e.type == GalExceptionType.accessDenied ? 'Allow photo access to save images' : 'Could not save this photo'),
+      ));
+    } catch (_) {
+      messenger.showSnackBar(appSnackBar(content: Text(image ? 'Could not save this photo' : 'Could not save this voice note')));
+    } finally {
+      final copy = path;
+      if (copy != null) {
+        // The app that received a shared file may still be reading it: remove the copy a little later.
+        Future<void>.delayed(Duration(minutes: image ? 0 : 2), () async {
+          try {
+            await File(copy).delete();
+          } catch (_) {}
+        });
+      }
+    }
   }
 
   Widget _content(BuildContext context) {
@@ -871,6 +937,7 @@ class _InputBarState extends State<_InputBar> {
     final t = _text.text.trim();
     if (t.isEmpty) return;
     context.read<ChatBloc>().add(ChatTextSent(t));
+    _sentSound.playSent();
     _text.clear();
     HapticUtil.light();
   }
@@ -905,6 +972,7 @@ class _InputBarState extends State<_InputBar> {
       final bytes = await file.readAsBytes();
       if (!mounted) return;
       context.read<ChatBloc>().add(ChatImageSent(bytes));
+      _sentSound.playSent();
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the photo')));
     }
@@ -943,6 +1011,7 @@ class _InputBarState extends State<_InputBar> {
     // A tap that was too short to be a message.
     if (note.durationMs < 800) return;
     context.read<ChatBloc>().add(ChatVoiceSent(bytes: note.bytes, durationMs: note.durationMs));
+    _sentSound.playSent();
   }
 
   @override
