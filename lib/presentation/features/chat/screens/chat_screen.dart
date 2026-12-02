@@ -307,6 +307,46 @@ class _TimerNoticeLine extends StatelessWidget {
       );
 }
 
+/// A photo goes to the gallery (album "Usync"); a voice note goes to the share sheet, so the person picks
+/// Files, Drive and so on. The readable copy is removed again afterwards. Only for [ChatMessage.canSave].
+Future<void> saveChatMedia(BuildContext context, ChatMessage message, Future<Uint8List?> Function() load) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final image = message.kind == ChatKind.image;
+  String? path;
+  try {
+    final bytes = await load();
+    if (bytes == null) {
+      messenger.showSnackBar(appSnackBar(content: Text(image ? 'This photo is not available' : 'This voice note is not available')));
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    path = '${dir.path}/usync_${const Uuid().v4()}.${image ? 'jpg' : 'm4a'}';
+    await File(path).writeAsBytes(bytes, flush: true);
+    if (image) {
+      await Gal.putImage(path, album: 'Usync');
+      messenger.showSnackBar(appSnackBar(content: const Text('Saved to your gallery')));
+    } else {
+      await Share.shareXFiles([XFile(path, mimeType: 'audio/mp4')]);
+    }
+  } on GalException catch (e) {
+    messenger.showSnackBar(appSnackBar(
+      content: Text(e.type == GalExceptionType.accessDenied ? 'Allow photo access to save images' : 'Could not save this photo'),
+    ));
+  } catch (_) {
+    messenger.showSnackBar(appSnackBar(content: Text(image ? 'Could not save this photo' : 'Could not save this voice note')));
+  } finally {
+    final copy = path;
+    if (copy != null) {
+      // The app that received a shared file may still be reading it: remove the copy a little later.
+      Future<void>.delayed(Duration(minutes: image ? 0 : 2), () async {
+        try {
+          await File(copy).delete();
+        } catch (_) {}
+      });
+    }
+  }
+}
+
 enum _MessageAction { save, deleteForMe, deleteForEveryone }
 
 class _Bubble extends StatelessWidget {
@@ -443,45 +483,7 @@ class _Bubble extends StatelessWidget {
     }
   }
 
-  /// A photo goes to the gallery (album "Usync"); a voice note goes to the share sheet, so the person picks
-  /// Files, Drive and so on. The readable copy is removed again afterwards.
-  Future<void> _saveMedia(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final image = message.kind == ChatKind.image;
-    String? path;
-    try {
-      final bytes = await GetIt.I<IChatRepository>().loadMedia(message);
-      if (bytes == null) {
-        messenger.showSnackBar(appSnackBar(content: Text(image ? 'This photo is not available' : 'This voice note is not available')));
-        return;
-      }
-      final dir = await getTemporaryDirectory();
-      path = '${dir.path}/usync_${const Uuid().v4()}.${image ? 'jpg' : 'm4a'}';
-      await File(path).writeAsBytes(bytes, flush: true);
-      if (image) {
-        await Gal.putImage(path, album: 'Usync');
-        messenger.showSnackBar(appSnackBar(content: const Text('Saved to your gallery')));
-      } else {
-        await Share.shareXFiles([XFile(path, mimeType: 'audio/mp4')]);
-      }
-    } on GalException catch (e) {
-      messenger.showSnackBar(appSnackBar(
-        content: Text(e.type == GalExceptionType.accessDenied ? 'Allow photo access to save images' : 'Could not save this photo'),
-      ));
-    } catch (_) {
-      messenger.showSnackBar(appSnackBar(content: Text(image ? 'Could not save this photo' : 'Could not save this voice note')));
-    } finally {
-      final copy = path;
-      if (copy != null) {
-        // The app that received a shared file may still be reading it: remove the copy a little later.
-        Future<void>.delayed(Duration(minutes: image ? 0 : 2), () async {
-          try {
-            await File(copy).delete();
-          } catch (_) {}
-        });
-      }
-    }
-  }
+  Future<void> _saveMedia(BuildContext context) => saveChatMedia(context, message, () => GetIt.I<IChatRepository>().loadMedia(message));
 
   Widget _content(BuildContext context) {
     if (message.locked) {
@@ -745,7 +747,10 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
     final total = widget.photos.length;
     return Dialog.fullscreen(
       backgroundColor: Colors.black,
-      child: Stack(
+      // A Scaffold of its own, so the "Saved" message shows above the photo and not behind this dialog.
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
         children: [
           PageView.builder(
             controller: _pages,
@@ -770,19 +775,33 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
             ),
           ),
           Positioned(top: 16, left: 16, child: SafeArea(child: NeonBackButton(onTap: () => Navigator.of(context).pop()))),
-          if (total > 1)
-            Positioned(
-              top: 24,
-              right: 20,
-              child: SafeArea(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
-                  child: Text('${_index + 1} / $total', style: const TextStyle(color: Colors.white, fontSize: 13)),
-                ),
+          Positioned(
+            top: 16,
+            right: 16,
+            child: SafeArea(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (total > 1)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
+                      child: Text('${_index + 1} / $total', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                    ),
+                  // Not for a photo sent with a short vanish timer (see ChatMessage.canSave).
+                  if (widget.photos[_index].canSave)
+                    IconButton(
+                      tooltip: 'Save to gallery',
+                      icon: const Icon(Icons.download_outlined, color: Colors.white),
+                      style: IconButton.styleFrom(backgroundColor: Colors.black.withValues(alpha: 0.5)),
+                      onPressed: () => saveChatMedia(context, widget.photos[_index], () => _bytes(widget.photos[_index])),
+                    ),
+                ],
               ),
             ),
+          ),
         ],
+      ),
       ),
     );
   }
