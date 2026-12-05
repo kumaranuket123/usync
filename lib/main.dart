@@ -14,6 +14,7 @@ import 'app.dart';
 import 'core/constants/supabase_config.dart';
 import 'core/di/injection.dart';
 import 'core/services/app_lock_service.dart';
+import 'core/services/background_supabase.dart';
 import 'data/datasources/local/local_memory_images.dart';
 import 'core/utils/api_call_logger.dart';
 import 'core/services/outbox_service.dart';
@@ -36,8 +37,13 @@ void main() async {
   await Supabase.initialize(
     url:            SupabaseConfig.url,
     publishableKey: SupabaseConfig.publishableKey,
-    // Debug builds count every request (see ApiCallLogger); release builds are unchanged.
-    httpClient:     kDebugMode ? ApiCallLogger() : null,
+    // Refreshes always use the newest saved refresh token, so the push background isolates
+    // and the app never fight over the one session (see SessionRefreshGuard).
+    httpClient:     SessionRefreshGuard(
+      sessionKey: sessionKeyFor(SupabaseConfig.url),
+      // Debug builds count every request (see ApiCallLogger); release builds are unchanged.
+      inner:      kDebugMode ? ApiCallLogger() : null,
+    ),
   );
 
   await Hive.initFlutter();

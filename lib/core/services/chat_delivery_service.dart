@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'background_supabase.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../data/datasources/local/flutter_secure_key_store.dart';
-import '../constants/supabase_config.dart';
 import '../crypto/content_cipher.dart';
 import '../crypto/key_service.dart';
 
@@ -28,12 +28,7 @@ class ChatDeliveryService {
   /// Entry point from the push background isolate, where GetIt is not set up.
   static Future<void> answerPush({required String coupleId, required String senderId}) async {
     try {
-      try {
-        Supabase.instance.client;
-      } catch (_) {
-        await Supabase.initialize(url: SupabaseConfig.url, publishableKey: SupabaseConfig.publishableKey);
-      }
-      final client = Supabase.instance.client;
+      final client = await backgroundSupabase();
       if (client.auth.currentUser == null) return;
       final cipher = ContentCipher(
         keysFor: (userId) => KeyService(store: const FlutterSecureKeyStore(), namespace: userId),
