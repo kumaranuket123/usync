@@ -19,9 +19,11 @@ import '../../../../core/services/voice_recorder.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/utils/app_snack_bar.dart';
+import '../../../../core/utils/chat_content.dart';
 import '../../../../core/utils/haptic_util.dart';
 import '../../../../domain/entities/chat_message.dart';
 import '../../../../domain/repositories/i_chat_repository.dart';
+import '../../../shared/widgets/linked_text.dart';
 import '../../../shared/widgets/loading_dots.dart';
 import '../../../shared/widgets/neon_back_button.dart';
 import '../../auth/bloc/auth_bloc.dart';
@@ -334,7 +336,7 @@ Future<void> saveChatMedia(BuildContext context, ChatMessage message, Future<Uin
       return;
     }
     final dir = await getTemporaryDirectory();
-    path = '${dir.path}/usync_${const Uuid().v4()}.${image ? 'jpg' : 'm4a'}';
+    path = '${dir.path}/usync_${const Uuid().v4()}.${image ? (isGif(bytes) ? 'gif' : 'jpg') : 'm4a'}';
     await File(path).writeAsBytes(bytes, flush: true);
     if (image) {
       await Gal.putImage(path, album: 'Usync');
@@ -504,7 +506,7 @@ class _Bubble extends StatelessWidget {
       return Text('🔒 Locked until your key arrives', style: AppTextStyles.bodyMuted);
     }
     return switch (message.kind) {
-      ChatKind.text  => Text(message.text ?? '', style: AppTextStyles.body),
+      ChatKind.text  => LinkedText(message.text ?? '', style: AppTextStyles.body),
       ChatKind.image => _ImageContent(message: message, mine: message.isMine(state.userId)),
       ChatKind.voice => _VoiceContent(message: message, mine: message.isMine(state.userId)),
     };
@@ -934,6 +936,9 @@ class _VoiceContentState extends State<_VoiceContent> {
   }
 }
 
+/// What the attach button can add to a message.
+enum _Attach { camera, gallery, gif }
+
 class _InputBar extends StatefulWidget {
   const _InputBar();
 
@@ -989,7 +994,7 @@ class _InputBarState extends State<_InputBar> {
   }
 
   Future<void> _pickImage() async {
-    final source = await showModalBottomSheet<ImageSource>(
+    final source = await showModalBottomSheet<_Attach>(
       context: context,
       backgroundColor: AppColors.bg2,
       builder: (_) => SafeArea(
@@ -999,23 +1004,29 @@ class _InputBarState extends State<_InputBar> {
             ListTile(
               leading: const Icon(Icons.photo_camera_outlined, color: AppColors.textPrimary),
               title: Text('Take a photo', style: AppTextStyles.body),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
+              onTap: () => Navigator.pop(context, _Attach.camera),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined, color: AppColors.textPrimary),
               title: Text('Choose from gallery', style: AppTextStyles.body),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
+              onTap: () => Navigator.pop(context, _Attach.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.gif_box_outlined, color: AppColors.textPrimary),
+              title: Text('Send a GIF', style: AppTextStyles.body),
+              onTap: () => Navigator.pop(context, _Attach.gif),
             ),
           ],
         ),
       ),
     );
     if (source == null || !mounted) return;
+    if (source == _Attach.gif) return _pickGif();
     try {
       // Shrunk before sending: a phone photo is many megabytes, and this keeps it quick to seal and send.
       final room = _maxStaged - _staged.length;
-      final files = source == ImageSource.camera || room < 2
-          ? [await ImagePicker().pickImage(source: source, maxWidth: 1600, maxHeight: 1600, imageQuality: 80)]
+      final files = source == _Attach.camera || room < 2
+          ? [await ImagePicker().pickImage(source: source == _Attach.camera ? ImageSource.camera : ImageSource.gallery, maxWidth: 1600, maxHeight: 1600, imageQuality: 80)]
           : await ImagePicker().pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 80, limit: room);
       final picked = <Uint8List>[];
       for (final file in files) {
@@ -1029,6 +1040,29 @@ class _InputBarState extends State<_InputBar> {
       }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the photo')));
+    }
+  }
+
+  /// A GIF is sent exactly as it is: shrinking it like a photo would turn it into a still picture.
+  Future<void> _pickGif() async {
+    try {
+      final file = await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      if (!isGif(bytes)) {
+        messenger.showSnackBar(appSnackBar(content: const Text('That is not a GIF. Pick a GIF file, or use "Choose from gallery" for a photo.')));
+        return;
+      }
+      if (bytes.length > maxGifBytes) {
+        messenger.showSnackBar(appSnackBar(content: Text('This GIF is too big. The limit is ${maxGifBytes ~/ (1024 * 1024)} MB.')));
+        return;
+      }
+      if (_staged.length >= _maxStaged) return;
+      setState(() => _staged.add(bytes));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the GIF')));
     }
   }
 
