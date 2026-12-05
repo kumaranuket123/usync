@@ -26,6 +26,7 @@ import '../../../shared/widgets/loading_dots.dart';
 import '../../../shared/widgets/neon_back_button.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../bloc/chat_bloc.dart';
+import '../bloc/incoming_message.dart';
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({super.key, this.share});
@@ -53,13 +54,20 @@ class ChatScreen extends StatelessWidget {
       child: BlocListener<ChatBloc, ChatState>(
         listenWhen: (_, b) => b.notice != null,
         listener: (context, state) => ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: Text(state.notice!))),
-        child: const _Body(),
+        // A soft chime when the partner's message arrives while the chat is open and the app is in front
+        // (in the background the push notification does it).
+        child: BlocListener<ChatBloc, ChatState>(
+          listenWhen: (a, b) =>
+              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && partnerMessageArrived(a, b),
+          listener: (_, __) => _sentSound.playReceived(),
+          child: const _Body(),
+        ),
       ),
     );
   }
 }
 
-/// The pop when you send (like WhatsApp); one player for the whole chat.
+/// The pop when you send and the chime when a message arrives (like WhatsApp); one set of players for the whole chat.
 final _sentSound = ChatSound();
 
 class _Body extends StatefulWidget {
