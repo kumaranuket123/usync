@@ -47,6 +47,7 @@ import '../../domain/repositories/i_milestone_repository.dart';
 import '../services/outbox_service.dart';
 import '../services/reminder_service.dart';
 import '../services/app_lock_service.dart';
+import '../services/share_intake_service.dart';
 import '../../data/repositories/touch_repository.dart';
 import '../../domain/repositories/i_auth_repository.dart';
 import '../../domain/repositories/i_canvas_repository.dart';
@@ -128,6 +129,7 @@ Future<void> setupLocator() async {
   getIt.registerLazySingleton<EncryptionBackend>(() => SupabaseEncryptionBackend(client: getIt()));
 
   getIt.registerLazySingleton<AppLockService>(() => AppLockService(prefs: getIt()));
+  getIt.registerLazySingleton<ShareIntakeService>(ShareIntakeService.new);
   getIt.registerLazySingleton<ReminderService>(() => ReminderService(scheduler: PluginReminderScheduler()));
 
   // ── Offline support ───────────────────────────────────────────

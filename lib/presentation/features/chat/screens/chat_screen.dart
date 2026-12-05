@@ -15,6 +15,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../../core/services/chat_sound.dart';
 import '../../../../core/services/secure_screen.dart';
+import '../../../../core/services/share_intake_service.dart';
 import '../../../../core/services/voice_recorder.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -958,10 +959,16 @@ class _InputBarState extends State<_InputBar> {
   /// Photos picked but not sent yet: shown above the field, and sent together with the send button.
   static const _maxStaged = 10;
   final _staged = <Uint8List>[];
+  StreamSubscription<void>? _shareSub;
 
   @override
   void initState() {
     super.initState();
+    // What another app shared to Usync is staged here (photos and GIFs above the field, a link in the field).
+    if (GetIt.I.isRegistered<ShareIntakeService>()) {
+      _shareSub = GetIt.I<ShareIntakeService>().arrived.listen((_) => _takeShared());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _takeShared());
+    }
     _text.addListener(() {
       setState(() {});
       // Tells the partner only that you are typing (the bloc spaces the signals out), never what.
@@ -971,6 +978,7 @@ class _InputBarState extends State<_InputBar> {
 
   @override
   void dispose() {
+    _shareSub?.cancel();
     _ticker?.cancel();
     _recorder.dispose();
     _text.dispose();
@@ -1040,6 +1048,102 @@ class _InputBarState extends State<_InputBar> {
       }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the photo')));
+    }
+  }
+
+  /// Stages what another app shared: text goes in the field (after what is already typed), photos and GIFs
+  /// wait above it like picked ones, and audio asks first and is then sent as a voice note. Nothing is sent
+  /// without a tap.
+  Future<void> _takeShared() async {
+    if (!mounted || !GetIt.I.isRegistered<ShareIntakeService>()) return;
+    final content = GetIt.I<ShareIntakeService>().take();
+    if (content == null) return;
+    var skipped = content.skipped;
+
+    final text = content.text;
+    if (text != null && text.isNotEmpty) {
+      final typed = _text.text.trimRight();
+      final joined = typed.isEmpty ? text : '$typed\n$text';
+      _text.value = TextEditingValue(text: joined, selection: TextSelection.collapsed(offset: joined.length));
+      _focus.requestFocus();
+    }
+
+    for (final file in content.files) {
+      if (!mounted) {
+        await file.discard();
+        continue;
+      }
+      if (file.isAudio) {
+        await _confirmSharedAudio(file);
+        continue;
+      }
+      final bytes = await file.takeBytes();
+      if (bytes == null || (isGif(bytes) && bytes.length > maxGifBytes) || _staged.length >= _maxStaged) {
+        skipped++;
+        continue;
+      }
+      if (!mounted) return;
+      setState(() => _staged.add(bytes));
+    }
+
+    if (skipped > 0 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(appSnackBar(
+        content: Text(skipped == 1 ? 'One shared item could not be added' : '$skipped shared items could not be added'),
+      ));
+    }
+  }
+
+  static const _maxSharedAudio = Duration(minutes: 5);
+
+  /// Asks before sending an audio file another app shared, then sends it as a voice note. A file that cannot
+  /// be used (not readable, no length, longer than five minutes) is dropped with a message.
+  Future<void> _confirmSharedAudio(SharedFile file) async {
+    final length = await _audioLength(file.path);
+    if (length == null || length <= Duration.zero || length > _maxSharedAudio) {
+      await file.discard();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(appSnackBar(
+          content: Text(length != null && length > _maxSharedAudio ? 'Audio longer than 5 minutes cannot be sent' : 'Could not use this audio file'),
+        ));
+      }
+      return;
+    }
+    if (!mounted) {
+      await file.discard();
+      return;
+    }
+    final seconds = length.inSeconds;
+    final label = '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: AppColors.bg2,
+        title: Text('Send this audio?', style: AppTextStyles.h4),
+        content: Text('${file.name ?? 'Audio file'} · $label\nIt is sent as a voice note.', style: AppTextStyles.bodyMuted),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel', style: TextStyle(color: AppColors.textMuted))),
+          TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Send')),
+        ],
+      ),
+    );
+    final bytes = send == true ? await file.takeBytes() : null;
+    if (send != true) await file.discard();
+    if (bytes != null && mounted) {
+      context.read<ChatBloc>().add(ChatVoiceSent(bytes: bytes, durationMs: length.inMilliseconds));
+      _sentSound.playSent();
+    }
+  }
+
+  /// How long the audio file at [path] plays, or null if it cannot be read.
+  Future<Duration?> _audioLength(String path) async {
+    final player = AudioPlayer();
+    try {
+      await player.setSource(DeviceFileSource(path)).timeout(const Duration(seconds: 5));
+      return await player.getDuration().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      return null;
+    } finally {
+      await player.dispose();
     }
   }
 
