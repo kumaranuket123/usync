@@ -23,6 +23,7 @@ import 'domain/repositories/i_canvas_repository.dart';
 import 'domain/repositories/i_chat_repository.dart';
 import 'domain/repositories/i_memory_repository.dart';
 import 'domain/repositories/i_milestone_repository.dart';
+import 'domain/repositories/i_cycle_repository.dart';
 import 'domain/repositories/i_mood_repository.dart';
 import 'core/services/home_widget_service.dart';
 import 'core/services/reminder_service.dart';
@@ -55,6 +56,7 @@ void main() async {
   // Repositories that send queued changes must exist before the outbox starts
   // flushing, because each registers its handler when it is created.
   getIt<IMoodRepository>();
+  getIt<ICycleRepository>();
   getIt<IMemoryRepository>();
   getIt<IChatRepository>();
   getIt<ICanvasRepository>();

@@ -18,6 +18,7 @@ abstract final class TrustCopy {
     'Chat messages, photos and voice notes',
     'Shared drawings, memories and pictures',
     'Your location',
+    'Cycle entries (periods and symptoms)',
     'Timeline dates',
     'The details of your notifications',
   ];
@@ -26,6 +27,7 @@ abstract final class TrustCopy {
   static const stillVisible = [
     'That you two are paired, and when and how often things are shared',
     'Streaks and counts, and the kind of activity (for example "a mood")',
+    'If you track a cycle: who tracks, who wrote an entry, and when it was made',
     'Your name and email from Google, your avatar and your relationship type',
   ];
 

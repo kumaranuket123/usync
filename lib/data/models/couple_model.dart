@@ -10,6 +10,8 @@ class CoupleModel extends Couple {
     super.totalMoments,
     super.relationshipMode,
     super.nextMeetOn,
+    super.cycleTrackerId,
+    super.cyclePartnerCanLog,
     super.disconnectRequestedBy,
     super.disconnectedAt,
   });
@@ -24,6 +26,8 @@ class CoupleModel extends Couple {
     totalMoments: (row['total_moments']    as num?)?.toInt() ?? 0,
     relationshipMode: RelationshipMode.fromString(row['relationship_mode'] as String?),
     nextMeetOn: row['next_meet_on'] == null ? null : _calendarDay(row['next_meet_on'] as String),
+    cycleTrackerId: row['cycle_tracker_id'] as String?,
+    cyclePartnerCanLog: (row['cycle_partner_can_log'] as bool?) ?? false,
     disconnectRequestedBy: row['disconnect_requested_by'] as String?,
     disconnectedAt: row['disconnected_at'] == null
         ? null

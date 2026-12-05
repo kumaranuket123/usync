@@ -6,13 +6,26 @@ class _FakeScheduler implements ReminderScheduler {
   final events = <String>[];
   final scheduled = <Reminder>[];
 
+  /// Ids still pending, so a test can see which kind survived a reschedule.
+  final pending = <int>{};
+
   @override
-  Future<void> cancelAll() async => events.add('cancel');
+  Future<void> cancelAll() async {
+    events.add('cancel');
+    pending.clear();
+  }
+
+  @override
+  Future<void> cancelWhere(bool Function(int id) test) async {
+    events.add('cancel');
+    pending.removeWhere(test);
+  }
 
   @override
   Future<void> schedule(Reminder r) async {
     events.add('schedule');
     scheduled.add(r);
+    pending.add(r.id);
   }
 }
 
@@ -89,8 +102,8 @@ void main() {
       final many = [for (var i = 0; i < 40; i++) date('m$i', DateTime(2023, 1 + i % 12, 1 + i % 20), yearly: true)];
       final plan = ReminderService.plan(many, now);
 
-      expect(plan.length, 60);
-      expect({for (final r in plan) r.id}.length, 60);
+      expect(plan.length, 50);
+      expect({for (final r in plan) r.id}.length, 50);
       for (var i = 1; i < plan.length; i++) {
         expect(!plan[i].when.isBefore(plan[i - 1].when), isTrue);
       }
@@ -111,6 +124,20 @@ void main() {
       final scheduler = _FakeScheduler();
       await ReminderService(scheduler: scheduler, now: () => now).schedule(const []);
       expect(scheduler.events, ['cancel']);
+    });
+
+    test('rescheduling dates leaves cycle reminders, and the other way round', () async {
+      final scheduler = _FakeScheduler()..pending.addAll([3, ReminderService.cycleIdBase + 1]);
+      final service = ReminderService(scheduler: scheduler, now: () => now);
+
+      await service.schedule(const []);
+      expect(scheduler.pending, {ReminderService.cycleIdBase + 1});
+
+      scheduler.pending.add(4);
+      await service.scheduleCycle([
+        Reminder(id: ReminderService.cycleIdBase + 2, title: 't', body: 'b', when: now),
+      ]);
+      expect(scheduler.pending, {4, ReminderService.cycleIdBase + 2});
     });
 
     test('cancelAll removes everything', () async {

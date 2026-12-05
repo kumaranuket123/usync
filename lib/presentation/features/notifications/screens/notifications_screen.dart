@@ -107,6 +107,8 @@ class _NotifItem extends StatelessWidget {
         context.push(RouteNames.games);
       case NotifType.chat:
         context.push(RouteNames.chat);
+      case NotifType.cycle:
+        context.push(RouteNames.cycle);
     }
   }
 

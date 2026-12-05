@@ -12,6 +12,11 @@ class PrefsSource {
   String get themeId => prefs.getString('theme_id') ?? 'midnightPurple';
   Future<void> setThemeId(String id) => prefs.setString('theme_id', id);
 
+  /// Whether the app tints itself by the cycle phase. Null until the user chooses: then the default
+  /// applies (on for the supporting partner, off for the one tracking).
+  bool? get cycleTint => prefs.getBool('cycle_tint');
+  Future<void> setCycleTint(bool on) => prefs.setBool('cycle_tint', on);
+
   // ── Settings toggles ──────────────────────────────────────────
   bool get notificationsEnabled => prefs.getBool('setting_notifications') ?? true;
   bool get hapticEnabled        => prefs.getBool('setting_haptic')        ?? true;
@@ -74,6 +79,7 @@ class PrefsSource {
     await prefs.remove('app_lock');
     await prefs.remove('setting_gallery_backup');
     await prefs.remove('gallery_saved_ids');
+    await prefs.remove('cycle_tint');
     // Preserve theme_id, haptics and animations across sign-out: those are about the phone.
   }
 }

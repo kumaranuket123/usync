@@ -18,6 +18,7 @@ const TITLES: Record<string, string> = {
   question: 'Question of the day 💬',
   game: 'Couple games 🎮',
   chat: 'Chat 💬',
+  cycle: 'Cycle 🌸',
 };
 
 const db = createClient(

@@ -50,12 +50,12 @@ A personal developer account created after late 2023 must run a **closed test wi
 
 ### 3.2 App content ☐
 - ☐ **Privacy policy URL**: the one above. Open the published page and check the developer name, contact email and effective date are real (the release checklist once listed placeholders `[DEVELOPER / COMPANY NAME]` and `[CONTACT EMAIL]`).
-- ☐ **Data safety form.** It must match the privacy policy and the app. Declare at least: email and name (from Google, account management), approximate and precise location (shared with your partner), photos and drawings, push tokens/device IDs, notification content. Data is encrypted in transit; say that you provide a way to request deletion. Content is end-to-end encrypted, but metadata is not (see [security.md](security.md)).
+- ☐ **Data safety form.** It must match the privacy policy and the app. Declare at least: email and name (from Google, account management), approximate and precise location (shared with your partner), photos and drawings, push tokens/device IDs, notification content, and **health info** (optional period and symptom entries from the Cycle feature: collected, shared with the partner only, end-to-end encrypted, optional, deletable; the partner can add entries only if the tracker opts in). Also answer the Health apps declaration truthfully (see the Ads and categories line): Cycle is a period tracker. Data is encrypted in transit; say that you provide a way to request deletion. Content is end-to-end encrypted, but metadata is not (see [security.md](security.md)).
 - ☐ **Account deletion**: Play asks for a **web URL** where people can request deletion, in addition to the in-app option. The privacy policy anchor `#delete-account` can be used if it explains how to request deletion without the app; check that it does, and that it works for someone who has already uninstalled.
 - ☐ **App access**: reviewers need a login and a paired couple. Give two test Google accounts and instructions to pair them (invite code), or two accounts that are already paired. Keep them in working order; delete test data before release.
 - ☐ **Content rating** questionnaire (user-generated drawings and pictures are shared only between the two partners; no public content).
 - ☐ **Target audience**: adults. Not designed for children.
-- ☐ Ads: none. News app, health, financial features: none. Government app: no.
+- ☐ Ads: none. News app, financial features: none. Health: the optional Cycle tracker (period and symptom log, not medical advice); check Play's Health apps declaration. Government app: no.
 - ☐ **Permissions declared**: location (foreground and background, see 2.2), notifications, biometric, boot completed (reminders). Be ready to explain each.
 - ☐ Target API level: Flutter's default (`flutter.targetSdkVersion`) is normally current; confirm Play Console shows no "target API level" warning on the uploaded bundle.
 

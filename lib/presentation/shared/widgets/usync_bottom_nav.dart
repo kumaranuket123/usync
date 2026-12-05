@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/constants/route_names.dart';
+import 'cycle_sync_gate.dart';
 import 'encryption_sync_gate.dart';
 import 'share_open_gate.dart';
 
@@ -24,7 +25,7 @@ class UsyncShell extends StatelessWidget {
       },
       child: Scaffold(
         backgroundColor: AppColors.bg1,
-        body: ShareOpenGate(child: EncryptionSyncGate(child: child)),
+        body: ShareOpenGate(child: EncryptionSyncGate(child: CycleSyncGate(child: child))),
         bottomNavigationBar: const _UsyncBottomNav(),
       ),
     );

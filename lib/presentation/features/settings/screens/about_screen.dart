@@ -215,6 +215,8 @@ const _sections = <_Section>[
         'A shared list of things you want to do together. Either of you can add items, tick them off and see the progress. Adding works offline.'),
     _Feature('🔥', _gold, 'Streaks',
         'Every day you both do something in the app (a mood, a doodle, a memory, a question, a game, a bucket-list item) keeps your day streak alive.'),
+    _Feature('🌸', _pink, 'Cycle',
+        'Optional. One of you can choose to track their period from Home, and only themselves: nobody can be signed up by their partner. Log when it starts and ends, and how you feel (symptoms), and the app shows the phase, the days to the next period and ideas for how to help, as estimates and not medical advice. The other partner sees the phase and the symptoms noted for today, and can let the app take on a soft colour that follows it. If you track, you can switch on "Let my partner log for me" (off by default) so your partner can add period starts, ends and symptoms when you forget; you get a notification when they log a start or end, and you can switch it off at any time. Gentle reminders are scheduled on your phone. Entries are encrypted on your phone, so we cannot read them; we can only see who tracks, who wrote an entry, and that an entry was made, and when. Stop tracking, change who tracks, disconnect or delete your account and the entries are permanently deleted.'),
   ]),
   _Section('NEAR OR FAR', [
     _Feature('🏡', _purple, 'Relationship type',
@@ -240,7 +242,7 @@ const _sections = <_Section>[
     _Feature('🛡️', _green, 'Only the two of you',
         'Everything you share is visible only to you and your partner. There are no ads and no third-party analytics.'),
     _Feature('🔒', _purple, 'End-to-end encryption',
-        'Your moods, question answers, bucket list, next-meet date, memories and pictures, shared drawing, location and timeline dates are locked on your phone with a key only the two of you hold, so even we cannot read them. Notifications on your lock screen never show what you wrote. Things you added before updating are covered as each of you opens the app. A badge on Home shows whether your connection is secured. Check your security code and keep your recovery phrase under Profile → Security.'),
+        'Your moods, question answers, bucket list, next-meet date, memories and pictures, shared drawing, location, cycle entries and timeline dates are locked on your phone with a key only the two of you hold, so even we cannot read them. Notifications on your lock screen never show what you wrote. Things you added before updating are covered as each of you opens the app. A badge on Home shows whether your connection is secured. Check your security code and keep your recovery phrase under Profile → Security.'),
     _Feature('💔', _pink, 'You are in control',
         'Disconnect from your partner or delete your account at any time in Settings. Everything you shared is permanently deleted.'),
   ]),

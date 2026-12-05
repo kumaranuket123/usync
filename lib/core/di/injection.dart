@@ -25,7 +25,9 @@ import '../../data/repositories/auth_repository.dart';
 import '../../data/repositories/canvas_repository.dart';
 import '../../data/repositories/couple_repository.dart';
 import '../../data/repositories/memory_repository.dart';
+import '../../data/repositories/cycle_repository.dart';
 import '../../data/repositories/mood_repository.dart';
+import '../services/cycle_sync.dart';
 import '../../data/datasources/local/flutter_secure_key_store.dart';
 import '../../data/repositories/access_repository.dart';
 import '../../data/repositories/bucket_repository.dart';
@@ -53,6 +55,7 @@ import '../../domain/repositories/i_auth_repository.dart';
 import '../../domain/repositories/i_canvas_repository.dart';
 import '../../domain/repositories/i_couple_repository.dart';
 import '../../domain/repositories/i_memory_repository.dart';
+import '../../domain/repositories/i_cycle_repository.dart';
 import '../../domain/repositories/i_mood_repository.dart';
 import '../../domain/repositories/i_access_repository.dart';
 import '../../domain/repositories/i_bucket_repository.dart';
@@ -68,6 +71,7 @@ import '../../presentation/features/auth/bloc/auth_bloc.dart';
 import '../../presentation/features/canvas/bloc/canvas_bloc.dart';
 import '../../presentation/features/home/bloc/home_bloc.dart';
 import '../../presentation/features/memory/bloc/memory_bloc.dart';
+import '../../presentation/features/cycle/bloc/cycle_bloc.dart';
 import '../../presentation/features/mood/bloc/mood_bloc.dart';
 import '../../presentation/features/mood_insights/bloc/mood_insights_bloc.dart';
 import '../../presentation/features/long_distance/bloc/long_distance_bloc.dart';
@@ -186,6 +190,23 @@ Future<void> setupLocator() async {
       outbox: getIt(),
       sessionCache: getIt(),
       cipher: getIt(),
+    ),
+  );
+  getIt.registerLazySingleton<ICycleRepository>(
+    () => CycleRepository(
+      client: getIt(),
+      notifications: getIt(),
+      outbox: getIt(),
+      sessionCache: getIt(),
+      cipher: getIt(),
+    ),
+  );
+  getIt.registerLazySingleton<CycleSync>(
+    () => CycleSync(
+      auth: getIt(),
+      couples: getIt(),
+      cycle: getIt(),
+      reminders: getIt(),
     ),
   );
   getIt.registerLazySingleton<IAccessRepository>(
@@ -334,6 +355,9 @@ Future<void> setupLocator() async {
   );
   getIt.registerFactory<SecurityBloc>(
     () => SecurityBloc(encryptionRepository: getIt()),
+  );
+  getIt.registerFactory<CycleBloc>(
+    () => CycleBloc(cycleRepository: getIt(), coupleRepository: getIt()),
   );
   getIt.registerFactory<MoodBloc>(
     () => MoodBloc(moodRepository: getIt()),

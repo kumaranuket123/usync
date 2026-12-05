@@ -94,8 +94,13 @@ abstract final class PushNotificationService {
   static void _openTarget(RemoteMessage message) {
     if (Supabase.instance.client.auth.currentUser == null) return;
     // Home goes underneath, so Back from the opened screen lands on Home instead of closing the app.
-    // A chat notification opens the chat; every other one opens the notifications screen.
-    final target = message.data['type'] == 'chat' ? RouteNames.chat : RouteNames.notifications;
+    // A chat notification opens the chat and a cycle one the cycle screen; every other one opens the
+    // notifications screen.
+    final target = switch (message.data['type']) {
+      'chat'  => RouteNames.chat,
+      'cycle' => RouteNames.cycle,
+      _       => RouteNames.notifications,
+    };
     getIt<INotificationRepository>().collect(); // fetch it now so the list is filled when the screen opens
     AppRouter.router
       ..go(RouteNames.home)

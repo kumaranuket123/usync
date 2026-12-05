@@ -144,6 +144,18 @@ class CoupleRepository implements ICoupleRepository {
     identity.couples.put(coupleId, await _loadCouple(coupleId));
   }
 
+  @override
+  Future<void> setCycleTracker(String coupleId, String? userId) async {
+    await client.rpc('set_cycle_tracker', params: {'p_couple': coupleId, 'p_user': userId});
+    identity.couples.put(coupleId, await _loadCouple(coupleId));
+  }
+
+  @override
+  Future<void> setCyclePartnerLogging(String coupleId, bool on) async {
+    await client.rpc('set_cycle_partner_logging', params: {'p_couple': coupleId, 'p_on': on});
+    identity.couples.put(coupleId, await _loadCouple(coupleId));
+  }
+
   /// The date is stored sealed; this puts it back as a plain date (`next_meet_on`) for the model. A date
   /// set before encryption (still in `next_meet_on`) is used as it is. If this phone cannot open it
   /// yet, there is simply no date to show.

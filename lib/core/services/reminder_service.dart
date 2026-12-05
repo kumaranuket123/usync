@@ -28,6 +28,8 @@ class Reminder extends Equatable {
 /// Shows reminders on this phone. Behind an interface so the planning can be tested without the plugin.
 abstract interface class ReminderScheduler {
   Future<void> cancelAll();
+  /// Cancels the pending reminders whose id satisfies [test] and leaves the others alone.
+  Future<void> cancelWhere(bool Function(int id) test);
   Future<void> schedule(Reminder reminder);
 }
 
@@ -45,7 +47,11 @@ class ReminderService {
   /// tops them up.
   static const _yearsAhead = 3;
   /// iOS keeps at most 64 pending notifications.
-  static const _maxPending = 60;
+  /// Timeline reminders are capped below that so the few cycle reminders always fit beside them.
+  static const _maxPending = 50;
+  /// Timeline reminders use ids below this; cycle reminders use this and above, so each kind can be
+  /// replaced without touching the other.
+  static const cycleIdBase = 10000;
 
   /// What to schedule for [milestones] at [now]: custom dates only (the server's own milestones are not
   /// reminders), skipping ones this phone could not read. A one-off date reminds on its day; a yearly one on
@@ -90,13 +96,33 @@ class ReminderService {
 
   static bool _isLeap(int y) => (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
 
-  /// Replaces everything scheduled with the reminders for [milestones].
-  Future<void> schedule(List<Milestone> milestones) async {
-    await scheduler.cancelAll();
-    for (final r in plan(milestones, _now())) {
-      await scheduler.schedule(r);
-    }
+  /// Calls run one after another: a reschedule is "cancel, then add", and two overlapping ones (the
+  /// cycle snapshot emits more than once) would delete each other's reminders.
+  Future<void> _queue = Future.value();
+
+  Future<void> _serial(Future<void> Function() job) {
+    final run = _queue.catchError((Object _) {}).then((_) => job());
+    _queue = run.catchError((Object _) {});
+    return run;
   }
+
+  /// Replaces the timeline reminders with the ones for [milestones] (cycle reminders stay).
+  Future<void> schedule(List<Milestone> milestones) => _serial(() async {
+        await scheduler.cancelWhere((id) => id < cycleIdBase);
+        for (final r in plan(milestones, _now())) {
+          await scheduler.schedule(r);
+        }
+      });
+
+  /// Replaces the cycle reminders with [reminders] (timeline reminders stay). Their ids must be at
+  /// least [cycleIdBase].
+  Future<void> scheduleCycle(List<Reminder> reminders) => _serial(() async {
+        await scheduler.cancelWhere((id) => id >= cycleIdBase);
+        for (final r in reminders) {
+          assert(r.id >= cycleIdBase);
+          await scheduler.schedule(r);
+        }
+      });
 
   /// Removes every reminder (sign-out, disconnect, account deletion).
   Future<void> cancelAll() => scheduler.cancelAll();
@@ -136,10 +162,29 @@ class PluginReminderScheduler implements ReminderScheduler {
     iOS: DarwinNotificationDetails(),
   );
 
+  static const _cycleDetails = NotificationDetails(
+    android: AndroidNotificationDetails(
+      'cycle_reminders',
+      'Cycle reminders',
+      channelDescription: 'Reminders to log your cycle, and gentle nudges about your partner\'s',
+      importance: Importance.high,
+      priority: Priority.high,
+    ),
+    iOS: DarwinNotificationDetails(),
+  );
+
   @override
   Future<void> cancelAll() async {
     await _init();
     await _plugin.cancelAllPendingNotifications();
+  }
+
+  @override
+  Future<void> cancelWhere(bool Function(int id) test) async {
+    await _init();
+    for (final p in await _plugin.pendingNotificationRequests()) {
+      if (test(p.id)) await _plugin.cancel(id: p.id);
+    }
   }
 
   @override
@@ -151,7 +196,7 @@ class PluginReminderScheduler implements ReminderScheduler {
       title: r.title,
       body: r.body,
       scheduledDate: tz.TZDateTime(tz.local, w.year, w.month, w.day, w.hour, w.minute),
-      notificationDetails: _details,
+      notificationDetails: r.id >= ReminderService.cycleIdBase ? _cycleDetails : _details,
       // Inexact: a reminder at about 9:00 needs no exact-alarm permission.
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
     );
