@@ -63,6 +63,17 @@ class ChatTimerChanged extends ChatEvent {
   final ChatTimer timer;
 }
 
+/// The user started or stopped typing a message (any text in the box counts).
+class ChatTypingChanged extends ChatEvent {
+  ChatTypingChanged({required this.typing});
+  final bool typing;
+}
+
+class _PartnerTyping extends ChatEvent {
+  _PartnerTyping(this.typing);
+  final bool typing;
+}
+
 class ChatTextSent extends ChatEvent {
   ChatTextSent(this.text);
   final String text;
@@ -107,6 +118,7 @@ class ChatState extends Equatable {
     this.notices = const [],
     this.replyingTo,
     this.hasOlder = false,
+    this.partnerTyping = false,
   });
 
   final bool              loading;
@@ -124,9 +136,11 @@ class ChatState extends Equatable {
   final ChatMessage? replyingTo;
   /// Older messages than those shown exist on this phone.
   final bool hasOlder;
+  /// The partner is typing a message right now.
+  final bool partnerTyping;
 
   @override
-  List<Object?> get props => [loading, messages, now, userId, timer, notice, notices, replyingTo, hasOlder];
+  List<Object?> get props => [loading, messages, now, userId, timer, notice, notices, replyingTo, hasOlder, partnerTyping];
 }
 
 class ChatBloc extends Bloc<ChatEvent, ChatState> {
@@ -144,6 +158,8 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     on<ChatReplyStarted>((e, emit) { _replyTo = e.message; _show(emit); });
     on<ChatReplyCancelled>((_, emit) { _replyTo = null; _show(emit); });
     on<ChatTimerChanged>(_onTimerChanged);
+    on<ChatTypingChanged>(_onTyping);
+    on<_PartnerTyping>(_onPartnerTyping);
     on<_TimerFromServer>((e, emit) {
       // The first value is just what the server has; a later different one is the partner's change.
       if (_timerKnown && e.timer != _chatTimer) _addNotice(e.timer, byMe: false);
@@ -183,6 +199,18 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   final _reported = <String>{};
   StreamSubscription<List<ChatMessage>>? _sub;
   StreamSubscription<ChatTimer>?         _timerSub;
+  StreamSubscription<bool>?              _typingSub;
+
+  /// The partner is typing. Their signals repeat while they type, so it ends by itself if they stop coming
+  /// (the partner closed the app or lost the connection before saying they stopped).
+  bool _partnerTyping = false;
+  Timer? _partnerTypingTimer;
+  static const _partnerTypingFor = Duration(seconds: 6);
+
+  /// We told the partner we are typing, and when: the signal is repeated every few seconds, not per key.
+  bool _typingSent = false;
+  DateTime _typingSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _typingEvery = Duration(seconds: 3);
   bool _loadingOlder = false;
   Timer? _timer;
 
@@ -202,6 +230,11 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
       (m) { if (!isClosed) add(_MessagesChanged(m)); },
       onError: (_) {},
     );
+    await _typingSub?.cancel();
+    _typingSub = chatRepository.watchPartnerTyping(coupleId: _coupleId, userId: _userId).listen(
+      (t) { if (!isClosed) add(_PartnerTyping(t)); },
+      onError: (_) {},
+    );
     await _timerSub?.cancel();
     _timerSub = chatRepository.watchTimer(_coupleId).listen(
       (t) { if (!isClosed) add(_TimerFromServer(t)); },
@@ -214,6 +247,12 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   List<ChatMessage> _alive(DateTime now) => [for (final m in _all) if (!m.isExpired(now)) m];
 
   void _onMessages(_MessagesChanged e, Emitter<ChatState> emit) {
+    // Their message arrived: they are no longer typing it.
+    final newest = _all.isEmpty ? null : _all.last.createdAt;
+    final arrived = e.messages.isNotEmpty &&
+        e.messages.last.senderId != _userId &&
+        (newest == null || e.messages.last.createdAt.isAfter(newest));
+    if (arrived) _setPartnerTyping(false);
     _all = e.messages;
     _show(emit);
     _reportSeen();
@@ -234,7 +273,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     final now = _clock();
     emit(ChatState(
       loading: false, messages: _alive(now), now: now, userId: _userId, timer: _chatTimer, notices: _notices,
-      replyingTo: _replyTo, hasOlder: chatRepository.hasOlder, notice: notice,
+      replyingTo: _replyTo, hasOlder: chatRepository.hasOlder, notice: notice, partnerTyping: _partnerTyping,
     ));
   }
 
@@ -294,8 +333,38 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     }
   }
 
+  void _setPartnerTyping(bool typing) {
+    _partnerTypingTimer?.cancel();
+    _partnerTyping = typing;
+    if (typing) {
+      _partnerTypingTimer = Timer(_partnerTypingFor, () {
+        if (isClosed) return;
+        add(_PartnerTyping(false));
+      });
+    }
+  }
+
+  void _onPartnerTyping(_PartnerTyping e, Emitter<ChatState> emit) {
+    _setPartnerTyping(e.typing);
+    if (!state.loading) _show(emit);
+  }
+
+  void _onTyping(ChatTypingChanged e, Emitter<ChatState> emit) {
+    if (_coupleId.isEmpty || _userId.isEmpty) return;
+    final now = _clock();
+    if (e.typing) {
+      if (_typingSent && now.difference(_typingSentAt) < _typingEvery) return;
+    } else if (!_typingSent) {
+      return;
+    }
+    _typingSent = e.typing;
+    _typingSentAt = now;
+    chatRepository.setTyping(coupleId: _coupleId, userId: _userId, typing: e.typing).catchError((_) {});
+  }
+
   void _onVisibility(ChatVisibilityChanged e, Emitter<ChatState> emit) {
     _visible = e.visible;
+    if (!_visible) add(ChatTypingChanged(typing: false));
     // Tell the partner whether we are looking, so a message needs no push; a failure only costs one push.
     if (_coupleId.isNotEmpty && _userId.isNotEmpty) {
       final done = _visible
@@ -352,6 +421,9 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   @override
   Future<void> close() async {
     _timer?.cancel();
+    _partnerTypingTimer?.cancel();
+    if (_typingSent && _coupleId.isNotEmpty) chatRepository.setTyping(coupleId: _coupleId, userId: _userId, typing: false).catchError((_) {});
+    await _typingSub?.cancel();
     // The screen closing: events added now may never run, and the partner must not keep thinking we are here.
     if (_visible && _coupleId.isNotEmpty) chatRepository.leaveChat(coupleId: _coupleId, userId: _userId).catchError((_) {});
     _visible = false;

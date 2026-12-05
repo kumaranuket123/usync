@@ -658,6 +658,17 @@ class ChatRepository implements IChatRepository {
       });
 
   @override
+  Future<void> setTyping({required String coupleId, required String userId, required bool typing}) =>
+      channelSource.open(coupleId).send(CoupleChannel.chatTyping, {'user_id': userId, 'typing': typing});
+
+  @override
+  Stream<bool> watchPartnerTyping({required String coupleId, required String userId}) => channelSource
+      .open(coupleId)
+      .on(CoupleChannel.chatTyping)
+      .where((m) => m['user_id'] is String && m['user_id'] != userId)
+      .map((m) => m['typing'] == true);
+
+  @override
   Future<void> leaveChat({required String coupleId, required String userId}) =>
       channelSource.open(coupleId).track({
         'user_id':    userId,

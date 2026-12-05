@@ -12,10 +12,18 @@ class _FakeChat implements IChatRepository {
   final texts = <String>[];
   final seen = <List<String>>[];
   final presence = <String>[];
+  final typingSignals = <bool>[];
+  final partnerTyping = StreamController<bool>.broadcast();
   ChatTimer _timer = ChatTimer.defaultTimer;
   Object? sendError;
   bool delivered = true;
   bool seenFails = false;
+
+  @override
+  Future<void> setTyping({required String coupleId, required String userId, required bool typing}) async => typingSignals.add(typing);
+
+  @override
+  Stream<bool> watchPartnerTyping({required String coupleId, required String userId}) => partnerTyping.stream;
 
   @override
   ChatTimer get timer => _timer;
@@ -472,6 +480,66 @@ void main() {
       repo.changes.add([media('p', ChatKind.image)]);
       await pump(80);
       expect(bloc.state.messages.map((m) => m.id), ['p']);
+    });
+  });
+
+  group('typing', () {
+    test('shows the partner typing until they stop', () async {
+      repo.changes.add([_msg('1')]);
+      await pump();
+      repo.partnerTyping.add(true);
+      await pump();
+      expect(bloc.state.partnerTyping, isTrue);
+
+      repo.partnerTyping.add(false);
+      await pump();
+      expect(bloc.state.partnerTyping, isFalse);
+    });
+
+    test('their message arriving ends the typing', () async {
+      repo.changes.add([ChatMessage(id: '1', coupleId: 'c', senderId: 'partner', kind: ChatKind.text, text: 'a', createdAt: DateTime(2026, 1, 1, 10))]);
+      await pump();
+      repo.partnerTyping.add(true);
+      await pump();
+      expect(bloc.state.partnerTyping, isTrue);
+
+      repo.changes.add([
+        ChatMessage(id: '1', coupleId: 'c', senderId: 'partner', kind: ChatKind.text, text: 'a', createdAt: DateTime(2026, 1, 1, 10)),
+        ChatMessage(id: '2', coupleId: 'c', senderId: 'partner', kind: ChatKind.text, text: 'b', createdAt: DateTime(2026, 1, 1, 10, 1)),
+      ]);
+      await pump();
+      expect(bloc.state.partnerTyping, isFalse);
+    });
+
+    test('tells the partner once while typing, and again after a few seconds, never per key', () async {
+      for (var i = 0; i < 5; i++) {
+        bloc.add(ChatTypingChanged(typing: true));
+      }
+      await pump();
+      expect(repo.typingSignals, [true]);
+
+      now = now.add(const Duration(seconds: 4));
+      bloc.add(ChatTypingChanged(typing: true));
+      await pump();
+      expect(repo.typingSignals, [true, true]);
+    });
+
+    test('tells the partner when typing stops, but not if it never started', () async {
+      bloc.add(ChatTypingChanged(typing: false));
+      await pump();
+      expect(repo.typingSignals, isEmpty);
+
+      bloc.add(ChatTypingChanged(typing: true));
+      bloc.add(ChatTypingChanged(typing: false));
+      await pump();
+      expect(repo.typingSignals, [true, false]);
+    });
+
+    test('leaving the chat while typing tells the partner it stopped', () async {
+      bloc.add(ChatTypingChanged(typing: true));
+      await pump();
+      await bloc.close();
+      expect(repo.typingSignals, [true, false]);
     });
   });
 }

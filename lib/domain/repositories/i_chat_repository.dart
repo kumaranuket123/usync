@@ -60,6 +60,13 @@ abstract interface class IChatRepository {
   Future<void> enterChat({required String coupleId, required String userId});
   Future<void> leaveChat({required String coupleId, required String userId});
 
+  /// Tells the partner this user is typing (or stopped). Only that fact is sent, never what is typed, and
+  /// nothing is stored. A failure is harmless: the partner just does not see "typing…".
+  Future<void> setTyping({required String coupleId, required String userId, required bool typing});
+
+  /// Whether the partner is typing right now (true while their signals keep coming).
+  Stream<bool> watchPartnerTyping({required String coupleId, required String userId});
+
   /// Deletes [id] from this phone only.
   Future<void> deleteForMe(String id);
 

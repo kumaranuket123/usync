@@ -163,7 +163,13 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Private chat', style: AppTextStyles.h2.copyWith(fontSize: 22)),
-                        Text('🔒 Encrypted', style: AppTextStyles.label),
+                        BlocSelector<ChatBloc, ChatState, bool>(
+                          selector: (s) => s.partnerTyping,
+                          builder: (_, typing) => Text(
+                            typing ? 'typing…' : '🔒 Encrypted',
+                            style: typing ? AppTextStyles.label.copyWith(color: AppColors.online, fontWeight: FontWeight.w600) : AppTextStyles.label,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -951,7 +957,11 @@ class _InputBarState extends State<_InputBar> {
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => setState(() {}));
+    _text.addListener(() {
+      setState(() {});
+      // Tells the partner only that you are typing (the bloc spaces the signals out), never what.
+      context.read<ChatBloc>().add(ChatTypingChanged(typing: _text.text.trim().isNotEmpty));
+    });
   }
 
   @override
