@@ -28,6 +28,8 @@ class _FakeChat implements IChatRepository {
 
   final timerChanges = StreamController<ChatTimer>.broadcast();
   bool timerFails = false;
+  /// Every send in the order it was made.
+  final sendLog = <String>[];
 
   @override
   Stream<ChatTimer> watchTimer(String coupleId) => timerChanges.stream;
@@ -39,11 +41,15 @@ class _FakeChat implements IChatRepository {
   Future<bool> sendText({required String coupleId, required String userId, required String text, ChatReply? replyTo}) async {
     if (sendError != null) throw sendError!;
     texts.add(text);
+    sendLog.add('text:$text');
     return delivered;
   }
 
   @override
-  Future<bool> sendImage({required String coupleId, required String userId, required Uint8List bytes, ChatReply? replyTo}) async => delivered;
+  Future<bool> sendImage({required String coupleId, required String userId, required Uint8List bytes, ChatReply? replyTo}) async {
+    sendLog.add('image:${bytes.first}');
+    return delivered;
+  }
 
   @override
   Future<bool> sendVoice({required String coupleId, required String userId, required Uint8List bytes, required int durationMs, ChatReply? replyTo}) async => delivered;
@@ -214,6 +220,18 @@ void main() {
     bloc.add(ChatTextSent('   '));
     await pump();
     expect(repo.texts, ['hello']);
+  });
+
+  test('a batch sends the photos in order, then the message', () async {
+    bloc.add(ChatBatchSent(images: [Uint8List.fromList([1]), Uint8List.fromList([2]), Uint8List.fromList([3])], text: '  look  '));
+    await pump();
+    expect(repo.sendLog, ['image:1', 'image:2', 'image:3', 'text:look']);
+  });
+
+  test('a batch of photos without a message sends no text', () async {
+    bloc.add(ChatBatchSent(images: [Uint8List.fromList([9])]));
+    await pump();
+    expect(repo.sendLog, ['image:9']);
   });
 
   test('says so when the key is missing, when offline, and when sending fails', () async {

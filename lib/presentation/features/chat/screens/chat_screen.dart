@@ -944,6 +944,9 @@ class _InputBarState extends State<_InputBar> {
   Duration _elapsed   = Duration.zero;
   bool     _recording = false;
   bool     _cancelling = false;
+  /// Photos picked but not sent yet: shown above the field, and sent together with the send button.
+  static const _maxStaged = 10;
+  final _staged = <Uint8List>[];
 
   @override
   void initState() {
@@ -962,10 +965,16 @@ class _InputBarState extends State<_InputBar> {
 
   void _sendText() {
     final t = _text.text.trim();
-    if (t.isEmpty) return;
-    context.read<ChatBloc>().add(ChatTextSent(t));
+    if (t.isEmpty && _staged.isEmpty) return;
+    final bloc = context.read<ChatBloc>();
+    if (_staged.isEmpty) {
+      bloc.add(ChatTextSent(t));
+    } else {
+      bloc.add(ChatBatchSent(images: List.of(_staged), text: t));
+    }
     _sentSound.playSent();
     _text.clear();
+    setState(_staged.clear);
     HapticUtil.light();
   }
 
@@ -994,12 +1003,20 @@ class _InputBarState extends State<_InputBar> {
     if (source == null || !mounted) return;
     try {
       // Shrunk before sending: a phone photo is many megabytes, and this keeps it quick to seal and send.
-      final file = await ImagePicker().pickImage(source: source, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
-      if (file == null || !mounted) return;
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
-      context.read<ChatBloc>().add(ChatImageSent(bytes));
-      _sentSound.playSent();
+      final room = _maxStaged - _staged.length;
+      final files = source == ImageSource.camera || room < 2
+          ? [await ImagePicker().pickImage(source: source, maxWidth: 1600, maxHeight: 1600, imageQuality: 80)]
+          : await ImagePicker().pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 80, limit: room);
+      final picked = <Uint8List>[];
+      for (final file in files) {
+        if (file != null) picked.add(await file.readAsBytes());
+      }
+      if (picked.isEmpty || !mounted) return;
+      // Not sent yet: they wait above the field, where each can be removed or a message added.
+      setState(() => _staged.addAll(picked.take(room)));
+      if (picked.length > room) {
+        ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('You can send up to $_maxStaged photos at a time')));
+      }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the photo')));
     }
@@ -1043,7 +1060,7 @@ class _InputBarState extends State<_InputBar> {
 
   @override
   Widget build(BuildContext context) {
-    final hasText = _text.text.trim().isNotEmpty;
+    final hasText = _text.text.trim().isNotEmpty || _staged.isNotEmpty;
     return BlocListener<ChatBloc, ChatState>(
       // Starting a reply puts the cursor in the field.
       listenWhen: (a, b) => a.replyingTo?.id != b.replyingTo?.id && b.replyingTo != null,
@@ -1069,12 +1086,17 @@ class _InputBarState extends State<_InputBar> {
               );
             },
           ),
+          if (_staged.isNotEmpty && !_recording)
+            _StagedPhotos(
+              photos: _staged,
+              onRemove: (i) => setState(() => _staged.removeAt(i)),
+            ),
           Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!_recording)
             IconButton(
-              onPressed: _pickImage,
+              onPressed: _staged.length >= _maxStaged ? null : _pickImage,
               icon: const Icon(Icons.add_photo_alternate_outlined, color: AppColors.textMuted),
             ),
           Expanded(
@@ -1098,7 +1120,7 @@ class _InputBarState extends State<_InputBar> {
                     textCapitalization: TextCapitalization.sentences,
                     style: AppTextStyles.body,
                     decoration: InputDecoration(
-                      hintText: 'Message',
+                      hintText: _staged.isEmpty ? 'Message' : 'Add a message (optional)',
                       counterText: '',
                       filled: true,
                       fillColor: AppColors.glass,
@@ -1135,6 +1157,43 @@ class _InputBarState extends State<_InputBar> {
       ),
     );
   }
+}
+
+/// The photos picked for sending, in a row above the text field: each has a ✕ to take it out again.
+class _StagedPhotos extends StatelessWidget {
+  const _StagedPhotos({required this.photos, required this.onRemove});
+  final List<Uint8List> photos;
+  final ValueChanged<int> onRemove;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: photos.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) => Stack(
+              clipBehavior: Clip.none,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.memory(photos[i], width: 68, height: 68, fit: BoxFit.cover, cacheWidth: 204, gaplessPlayback: true),
+                ),
+                Positioned(
+                  top: -6,
+                  right: -6,
+                  child: GestureDetector(
+                    onTap: () => onRemove(i),
+                    child: const CircleAvatar(radius: 11, backgroundColor: Colors.black87, child: Icon(Icons.close, size: 14, color: Colors.white)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 }
 
 /// Header menu: clear the whole chat.

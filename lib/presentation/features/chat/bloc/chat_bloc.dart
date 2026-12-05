@@ -68,6 +68,14 @@ class ChatTextSent extends ChatEvent {
   final String text;
 }
 
+/// Photos the user picked and, if they typed one, a message: sent in this order, one after the other, so
+/// they arrive in the order they were shown. The first one carries the reply, if any.
+class ChatBatchSent extends ChatEvent {
+  ChatBatchSent({required this.images, this.text = ''});
+  final List<Uint8List> images;
+  final String text;
+}
+
 class ChatImageSent extends ChatEvent {
   ChatImageSent(this.bytes);
   final Uint8List bytes;
@@ -144,6 +152,15 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
       _show(emit);
     });
     on<ChatTextSent>((e, emit) => _send(emit, () => chatRepository.sendText(coupleId: _coupleId, userId: _userId, text: e.text.trim(), replyTo: _reply()), skip: e.text.trim().isEmpty));
+    on<ChatBatchSent>((e, emit) async {
+      for (final bytes in e.images) {
+        await _send(emit, () => chatRepository.sendImage(coupleId: _coupleId, userId: _userId, bytes: bytes, replyTo: _reply()));
+      }
+      final text = e.text.trim();
+      if (text.isNotEmpty) {
+        await _send(emit, () => chatRepository.sendText(coupleId: _coupleId, userId: _userId, text: text, replyTo: _reply()));
+      }
+    });
     on<ChatImageSent>((e, emit) => _send(emit, () => chatRepository.sendImage(coupleId: _coupleId, userId: _userId, bytes: e.bytes, replyTo: _reply())));
     on<ChatVoiceSent>((e, emit) => _send(emit, () => chatRepository.sendVoice(coupleId: _coupleId, userId: _userId, bytes: e.bytes, durationMs: e.durationMs, replyTo: _reply())));
   }
