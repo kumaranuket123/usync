@@ -12,10 +12,18 @@ class _FakeChat implements IChatRepository {
   final texts = <String>[];
   final seen = <List<String>>[];
   final presence = <String>[];
+  final typingSignals = <bool>[];
+  final partnerTyping = StreamController<bool>.broadcast();
   ChatTimer _timer = ChatTimer.defaultTimer;
   Object? sendError;
   bool delivered = true;
   bool seenFails = false;
+
+  @override
+  Future<void> setTyping({required String coupleId, required String userId, required bool typing}) async => typingSignals.add(typing);
+
+  @override
+  Stream<bool> watchPartnerTyping({required String coupleId, required String userId}) => partnerTyping.stream;
 
   @override
   ChatTimer get timer => _timer;
@@ -28,6 +36,8 @@ class _FakeChat implements IChatRepository {
 
   final timerChanges = StreamController<ChatTimer>.broadcast();
   bool timerFails = false;
+  /// Every send in the order it was made.
+  final sendLog = <String>[];
 
   @override
   Stream<ChatTimer> watchTimer(String coupleId) => timerChanges.stream;
@@ -39,11 +49,15 @@ class _FakeChat implements IChatRepository {
   Future<bool> sendText({required String coupleId, required String userId, required String text, ChatReply? replyTo}) async {
     if (sendError != null) throw sendError!;
     texts.add(text);
+    sendLog.add('text:$text');
     return delivered;
   }
 
   @override
-  Future<bool> sendImage({required String coupleId, required String userId, required Uint8List bytes, ChatReply? replyTo}) async => delivered;
+  Future<bool> sendImage({required String coupleId, required String userId, required Uint8List bytes, ChatReply? replyTo}) async {
+    sendLog.add('image:${bytes.first}');
+    return delivered;
+  }
 
   @override
   Future<bool> sendVoice({required String coupleId, required String userId, required Uint8List bytes, required int durationMs, ChatReply? replyTo}) async => delivered;
@@ -98,6 +112,8 @@ class _FakeChat implements IChatRepository {
 
   @override
   Future<void> startInbox({required String coupleId, required String userId}) async => inboxStarts++;
+  @override
+  Future<void> recheckInbox() async {}
 
   @override
   Future<void> purgeExpired() async => purges++;
@@ -135,6 +151,16 @@ void main() {
   tearDown(() => bloc.close());
 
   Future<void> pump([int ms = 10]) => Future<void>.delayed(Duration(milliseconds: ms));
+
+  test('opening the chat with no user or couple yet does nothing (sign-in not restored)', () async {
+    final other = _FakeChat();
+    final b = ChatBloc(chatRepository: other, clock: () => now, tickEvery: const Duration(milliseconds: 20));
+    addTearDown(b.close);
+    b.add(ChatOpened(coupleId: '', userId: ''));
+    await pump();
+    expect(other.inboxStarts, 0);
+    expect(b.state.loading, isTrue);
+  });
 
   test('shows the messages that exist', () async {
     repo.changes.add([_msg('1'), _msg('2', sender: 'me')]);
@@ -202,6 +228,18 @@ void main() {
     bloc.add(ChatTextSent('   '));
     await pump();
     expect(repo.texts, ['hello']);
+  });
+
+  test('a batch sends the photos in order, then the message', () async {
+    bloc.add(ChatBatchSent(images: [Uint8List.fromList([1]), Uint8List.fromList([2]), Uint8List.fromList([3])], text: '  look  '));
+    await pump();
+    expect(repo.sendLog, ['image:1', 'image:2', 'image:3', 'text:look']);
+  });
+
+  test('a batch of photos without a message sends no text', () async {
+    bloc.add(ChatBatchSent(images: [Uint8List.fromList([9])]));
+    await pump();
+    expect(repo.sendLog, ['image:9']);
   });
 
   test('says so when the key is missing, when offline, and when sending fails', () async {
@@ -442,6 +480,66 @@ void main() {
       repo.changes.add([media('p', ChatKind.image)]);
       await pump(80);
       expect(bloc.state.messages.map((m) => m.id), ['p']);
+    });
+  });
+
+  group('typing', () {
+    test('shows the partner typing until they stop', () async {
+      repo.changes.add([_msg('1')]);
+      await pump();
+      repo.partnerTyping.add(true);
+      await pump();
+      expect(bloc.state.partnerTyping, isTrue);
+
+      repo.partnerTyping.add(false);
+      await pump();
+      expect(bloc.state.partnerTyping, isFalse);
+    });
+
+    test('their message arriving ends the typing', () async {
+      repo.changes.add([ChatMessage(id: '1', coupleId: 'c', senderId: 'partner', kind: ChatKind.text, text: 'a', createdAt: DateTime(2026, 1, 1, 10))]);
+      await pump();
+      repo.partnerTyping.add(true);
+      await pump();
+      expect(bloc.state.partnerTyping, isTrue);
+
+      repo.changes.add([
+        ChatMessage(id: '1', coupleId: 'c', senderId: 'partner', kind: ChatKind.text, text: 'a', createdAt: DateTime(2026, 1, 1, 10)),
+        ChatMessage(id: '2', coupleId: 'c', senderId: 'partner', kind: ChatKind.text, text: 'b', createdAt: DateTime(2026, 1, 1, 10, 1)),
+      ]);
+      await pump();
+      expect(bloc.state.partnerTyping, isFalse);
+    });
+
+    test('tells the partner once while typing, and again after a few seconds, never per key', () async {
+      for (var i = 0; i < 5; i++) {
+        bloc.add(ChatTypingChanged(typing: true));
+      }
+      await pump();
+      expect(repo.typingSignals, [true]);
+
+      now = now.add(const Duration(seconds: 4));
+      bloc.add(ChatTypingChanged(typing: true));
+      await pump();
+      expect(repo.typingSignals, [true, true]);
+    });
+
+    test('tells the partner when typing stops, but not if it never started', () async {
+      bloc.add(ChatTypingChanged(typing: false));
+      await pump();
+      expect(repo.typingSignals, isEmpty);
+
+      bloc.add(ChatTypingChanged(typing: true));
+      bloc.add(ChatTypingChanged(typing: false));
+      await pump();
+      expect(repo.typingSignals, [true, false]);
+    });
+
+    test('leaving the chat while typing tells the partner it stopped', () async {
+      bloc.add(ChatTypingChanged(typing: true));
+      await pump();
+      await bloc.close();
+      expect(repo.typingSignals, [true, false]);
     });
   });
 }

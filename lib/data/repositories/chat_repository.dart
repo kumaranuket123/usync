@@ -29,7 +29,8 @@ class ChatRepository implements IChatRepository {
     required this.prefs,
     required this.local,
   }) {
-    outbox.register(_outboxType, _deliver);
+    // A message the outbox gave up on must not sit on the screen looking sent.
+    outbox.register(_outboxType, _deliver, onDropped: (p) => local.delete([p['id'] as String]));
     outbox.register(_controlType, _deliverControl);
   }
 
@@ -69,6 +70,9 @@ class ChatRepository implements IChatRepository {
 
   @override
   Future<void> startInbox({required String coupleId, required String userId}) {
+    // Not signed in / no couple known yet (a phone woken by a notification): nothing to collect, and the
+    // history must be left alone.
+    if (coupleId.isEmpty || userId.isEmpty) return Future.value();
     final key = '$userId:$coupleId';
     if (_inboxKey == key && local.owner == key) return _starting ?? Future.value();
     _inboxKey = key;
@@ -79,17 +83,69 @@ class ChatRepository implements IChatRepository {
     final generation = _generation;
     _me = userId;
     _couple = coupleId;
+    _retryTimer?.cancel();
+    _retries = 0;
     await _inboxSub?.cancel();
+    _inboxSub = null;
     // Another account's history never stays on this phone.
     _importOwn = await local.claim(key);
     if (generation != _generation) return; // signed out while starting
+    _subscribe(coupleId, generation);
+  }
+
+  Timer? _resubscribeTimer;
+  Timer? _retryTimer;
+  int _resubscribes = 0;
+  int _retries = 0;
+
+  /// The mailbox stream ends for good when its first or reconnect fetch fails (offline at start, an expired
+  /// token) or the channel is closed, so every way it can end starts a new one after a pause.
+  void _subscribe(String coupleId, int generation) {
+    _resubscribeTimer?.cancel();
+    final old = _inboxSub;
+    _inboxSub = null;
+    unawaited(old?.cancel());
+    void again() {
+      if (generation != _generation) return;
+      _inboxSub?.cancel();
+      _inboxSub = null;
+      _resubscribeTimer?.cancel();
+      final seconds = (_resubscribes < 5 ? 2 << _resubscribes : 60).clamp(2, 60);
+      _resubscribes++;
+      _resubscribeTimer = Timer(Duration(seconds: seconds), () => _subscribe(coupleId, generation));
+    }
+
     _inboxSub = client.from(_table).stream(primaryKey: ['id']).eq('couple_id', coupleId).listen(
       (rows) {
+        _resubscribes = 0;
+        _lastRows = rows;
         _queued = rows;
         unawaited(_drain());
       },
-      onError: (_) {}, // dropped Realtime connection: it reconnects, and the next snapshot has everything
+      onError: (Object _) => again(),
+      onDone: again,
     );
+  }
+
+  /// Starts collecting again when the phone is back (app resumed, key arrived): a dead stream is replaced,
+  /// and rows that could not be opened before are tried again.
+  @override
+  Future<void> recheckInbox() async {
+    final key = _inboxKey;
+    if (key == null || _couple.isEmpty) return;
+    _resubscribes = 0;
+    if (_inboxSub == null && local.owner == key) _subscribe(_couple, _generation);
+    if (_lastRows != null) _requeueLast();
+  }
+
+  List<Map<String, dynamic>>? _lastRows;
+  /// Receipts whose first send failed: a retry would otherwise find the message already marked and send nothing.
+  final _unsentDelivered = <String>{};
+  final _unsentRead = <String>{};
+
+  void _requeueLast() {
+    _queued ??= _lastRows;
+    unawaited(_drain());
   }
 
   /// Runs one collecting pass over [rows] as if they had come from the server (tests only).
@@ -114,6 +170,11 @@ class ChatRepository implements IChatRepository {
     _window = pageSize;
     _hasOlder = false;
     _media.clear();
+    _resubscribeTimer?.cancel();
+    _retryTimer?.cancel();
+    _lastRows = null;
+    _unsentDelivered.clear();
+    _unsentRead.clear();
     final sub = _inboxSub;
     _inboxSub = null;
     await sub?.cancel();
@@ -172,6 +233,7 @@ class ChatRepository implements IChatRepository {
       }
     }
     if (generation != _generation) return;
+    _scheduleRetry(failed);
     if (!failed) collected.addAll(lasting);
     // Saved first, collected second: a crash in between only brings the message again, and it is skipped.
     for (var i = 0; i < collected.length; i += 500) {
@@ -179,11 +241,31 @@ class ChatRepository implements IChatRepository {
         await client.rpc('ack_chat_messages', params: {'p_ids': collected.sublist(i, i + 500 > collected.length ? collected.length : i + 500)});
       } catch (_) {}
     }
-    if (delivered.isNotEmpty) await _sendControl({'c': 'receipt', 'k': 'delivered', 'ids': delivered}).catchError((_) => false);
+    _unsentDelivered.addAll(delivered);
+    if (_unsentDelivered.isNotEmpty) {
+      final ids = _unsentDelivered.toList();
+      try {
+        await _sendControl({'c': 'receipt', 'k': 'delivered', 'ids': ids});
+        _unsentDelivered.removeAll(ids);
+      } catch (_) {} // kept: sent with the next pass
+    }
   }
 
   /// Opens a message row and keeps it on this phone, with its photo or voice note. False when it cannot be
   /// opened yet (no couple key, file not there): it then stays on the server.
+  /// Rows that could not be opened yet (no key, a download that failed) are tried again after a pause,
+  /// not only when the next message happens to arrive.
+  void _scheduleRetry(bool failed) {
+    _retryTimer?.cancel();
+    if (!failed) {
+      _retries = 0;
+      return;
+    }
+    final seconds = (5 << (_retries < 4 ? _retries : 4)).clamp(5, 60);
+    _retries++;
+    _retryTimer = Timer(Duration(seconds: seconds), _requeueLast);
+  }
+
   Future<bool> _save(Map<String, dynamic> row, {required bool mine}) async {
     final id = row['id'] as String;
     final Map<String, dynamic> content;
@@ -478,21 +560,17 @@ class ChatRepository implements IChatRepository {
     });
   }
 
-  DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
-
-  /// A push for a partner who is not looking at the chat, at most one a minute, with fixed text (no
-  /// name, no content).
+  /// A push for a partner who is not looking at the chat, one per message (each replaces the last one on the
+  /// partner's phone and shows how many messages are waiting, see `send-push`), with fixed text (no name, no
+  /// content).
   Future<void> _notify(String coupleId, String userId) async {
     try {
-      final now = DateTime.now();
-      if (now.difference(_lastPush) < const Duration(minutes: 1)) return;
       final channel = channelSource.open(coupleId);
       await channel.whenReady(const Duration(seconds: 3));
       if (channel.presenceSynced) {
         final partnerHere = channel.presenceScreens.entries.any((e) => e.key != userId && e.value == screen);
         if (partnerHere) return;
       }
-      _lastPush = now;
       await notifications.notifyPartner(
         coupleId:   coupleId,
         fromUserId: userId,
@@ -518,7 +596,11 @@ class ChatRepository implements IChatRepository {
         return {...m, 'seen': _micros(now), if (ttl > 0) 'exp': _micros(now.add(Duration(seconds: ttl)))};
       });
     }
-    if (read.isNotEmpty) await _sendControl({'c': 'receipt', 'k': 'read', 'ids': read});
+    _unsentRead.addAll(read);
+    if (_unsentRead.isEmpty) return;
+    final send = _unsentRead.toList();
+    await _sendControl({'c': 'receipt', 'k': 'read', 'ids': send});
+    _unsentRead.removeAll(send);
   }
 
   @override
@@ -574,6 +656,17 @@ class ChatRepository implements IChatRepository {
         'screen':     screen,
         'updated_at': DateTime.now().millisecondsSinceEpoch,
       });
+
+  @override
+  Future<void> setTyping({required String coupleId, required String userId, required bool typing}) =>
+      channelSource.open(coupleId).send(CoupleChannel.chatTyping, {'user_id': userId, 'typing': typing});
+
+  @override
+  Stream<bool> watchPartnerTyping({required String coupleId, required String userId}) => channelSource
+      .open(coupleId)
+      .on(CoupleChannel.chatTyping)
+      .where((m) => m['user_id'] is String && m['user_id'] != userId)
+      .map((m) => m['typing'] == true);
 
   @override
   Future<void> leaveChat({required String coupleId, required String userId}) =>

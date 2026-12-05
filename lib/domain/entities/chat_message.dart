@@ -124,6 +124,10 @@ class ChatMessage extends Equatable {
   final bool      locked;
   /// The sender's timer: how long the message lives once it has been seen.
   final int       ttlSeconds;
+
+  /// A photo or voice note may be saved out of the chat unless it was sent with a short vanish timer
+  /// (under an hour): someone who chose that wants it to go.
+  bool get canSave => !locked && (kind == ChatKind.image || kind == ChatKind.voice) && (ttlSeconds == 0 || ttlSeconds >= 3600);
   /// The message this one answers, if it is a reply.
   final ChatReply? reply;
 

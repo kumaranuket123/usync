@@ -12,6 +12,10 @@ import '../utils/network_errors.dart';
 /// handlers use ids chosen when the change was made.
 typedef OutboxHandler = Future<void> Function(Map<String, dynamic> payload);
 
+/// Called when a queued change is given up on, so its owner can tell the user instead of leaving it
+/// looking "sending" for ever.
+typedef OutboxDropHandler = Future<void> Function(Map<String, dynamic> payload);
+
 /// Changes made without a connection wait here, on the device, until they can
 /// be sent, then go out in the order they were made so the partner sees them.
 ///
@@ -38,6 +42,7 @@ class OutboxService extends ChangeNotifier {
   final Duration      sendTimeout;
 
   final _handlers = <String, OutboxHandler>{};
+  final _dropHandlers = <String, OutboxDropHandler>{};
   bool _online   = true;
   bool _flushing = false;
   Timer? _timer;
@@ -48,7 +53,10 @@ class OutboxService extends ChangeNotifier {
   /// Changes waiting to be sent.
   int  get pending => _box.length;
 
-  void register(String type, OutboxHandler handler) => _handlers[type] = handler;
+  void register(String type, OutboxHandler handler, {OutboxDropHandler? onDropped}) {
+    _handlers[type] = handler;
+    if (onDropped != null) _dropHandlers[type] = onDropped;
+  }
 
   Future<void> init() async {
     _online = _hasConnection(await _connectivity.checkConnectivity());
@@ -132,11 +140,15 @@ class OutboxService extends ChangeNotifier {
             sentSomething = true;
           } catch (e) {
             // No connection, or no couple key yet: keep it and try again later, without counting an attempt.
-            if (isNetworkError(e) || e is EncryptionNotReady) return;
+            if (isNetworkError(e)) return;
+            if (e is EncryptionNotReady) continue; // only this one waits; the rest can still go out
             final attempts = ((entry['attempts'] as int?) ?? 0) + 1;
             if (attempts >= maxAttempts) {
               debugPrint('Outbox: dropping ${entry['type']} after $attempts failed attempts: $e');
               await _box.delete(key);
+              try {
+                await _dropHandlers[entry['type']]?.call(_deepCopy(entry['payload']));
+              } catch (_) {}
             } else {
               await _box.put(key, {...entry.cast<String, dynamic>(), 'attempts': attempts});
             }

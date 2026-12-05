@@ -19,5 +19,6 @@ class ChatMediaSource {
         fileOptions: const FileOptions(contentType: 'application/octet-stream', upsert: true),
       );
 
-  Future<Uint8List> download(String path) => _files.download(path);
+  /// Times out so one stalled download cannot hold up the messages behind it (it is tried again later).
+  Future<Uint8List> download(String path) => _files.download(path).timeout(const Duration(seconds: 45));
 }
