@@ -1,8 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../core/utils/presence_budget.dart';
 
 /// One private Realtime channel per couple (`couple:<id>`), shared by presence,
 /// touch and live canvas strokes. Access is enforced by the `realtime.messages`
@@ -36,17 +37,26 @@ class CoupleChannel {
   Timer? _reconnectTimer;
   /// What this user last announced on Presence, sent again after every (re)join.
   Map<String, dynamic>? _tracked;
-  /// Presence updates are limited by the server (`client_rate_limit_exceeded`), so they are spaced out:
-  /// a burst (screen changes, rejoins) sends the newest state once, and an unchanged one is not resent.
-  static const _trackGap = Duration(milliseconds: 600);
-  DateTime _lastTrack = DateTime.fromMillisecondsSinceEpoch(0);
-  Timer?   _trackTimer;
-  String?  _lastTrackJson;
+  /// Presence calls are limited by the server (see [PresenceBudget]): only the
+  /// newest state is sent, and one the partner already has is not sent again.
+  final _budget = PresenceBudget();
+  Timer?  _trackTimer;
+  /// User and screen last sent on this channel; null when not announced.
+  String? _sentKey;
   final _ready = Completer<void>();
+  final _synced = Completer<void>();
 
   /// Completes the first time the channel is joined. It never completes with an
   /// error, so a failed first attempt cannot poison later sends.
   Future<void> get ready => _ready.future;
+
+  /// The screen this user last announced (see [track]), or null.
+  String? get announcedScreen => _tracked?['screen'] as String?;
+
+  /// Waits for the first Presence sync, so [presenceScreens] says who is where and not "nobody yet", but only
+  /// for [timeout]. Joining the channel is not enough: the sync arrives a moment after it.
+  Future<void> whenPresenceSynced([Duration timeout = const Duration(seconds: 2)]) =>
+      _synced.future.timeout(timeout, onTimeout: () {});
 
   /// Waits for the channel to be joined, but only for [timeout].
   Future<void> whenReady([Duration timeout = const Duration(seconds: 5)]) =>
@@ -77,6 +87,7 @@ class CoupleChannel {
               p.payload['user_id'] as String: p.payload['screen'] as String?,
       };
       presenceSynced = true;
+      if (!_synced.isCompleted) _synced.complete();
       if (!onlineUsers.isClosed) onlineUsers.add(online);
     });
 
@@ -95,8 +106,12 @@ class CoupleChannel {
         case RealtimeSubscribeStatus.subscribed:
           _failures = 0;
           if (!_ready.isCompleted) _ready.complete();
-          _lastTrackJson = null; // Presence is lost on every join: send it again
-          _flushTrack();
+          // Presence is lost on every join: send it again, on a fresh budget.
+          _sentKey = null;
+          _budget.reset();
+          _trackTimer?.cancel();
+          _trackTimer = null;
+          _flushPresence();
         case RealtimeSubscribeStatus.closed:
           _scheduleReconnect();
         case RealtimeSubscribeStatus.channelError:
@@ -178,39 +193,36 @@ class CoupleChannel {
     await whenReady(const Duration(seconds: 3));
     // Not joined: nothing to send it on now, and the join will send it. (Asking
     // the library to track on an unjoined channel waits out its own long timeout.)
-    if (_channel == null || _disposed || !_joined) return;
-    _flushTrack();
-  }
-
-  /// Sends the newest announced state, at most once per [_trackGap] and only when it changed.
-  void _flushTrack() {
-    final wait = _trackGap - DateTime.now().difference(_lastTrack);
-    if (wait > Duration.zero) {
-      _trackTimer ??= Timer(wait, () {
-        _trackTimer = null;
-        _flushTrack();
-      });
-      return;
-    }
-    final state = _tracked, ch = _channel;
-    if (state == null || ch == null || _disposed || !_joined) return;
-    final json = jsonEncode(state);
-    if (json == _lastTrackJson) return;
-    _lastTrackJson = json;
-    _lastTrack = DateTime.now();
-    ch.track(state).ignore();
+    _flushPresence();
   }
 
   Future<void> untrack() async {
     _tracked = null;
-    _lastTrackJson = null;
-    _trackTimer?.cancel();
-    _trackTimer = null;
     await whenReady(const Duration(seconds: 3));
+    _flushPresence();
+  }
+
+  /// Brings the server up to date with the newest announced state, now or as soon
+  /// as the budget allows.
+  void _flushPresence() {
     final ch = _channel;
     if (ch == null || _disposed || !_joined) return;
-    _lastTrack = DateTime.now();
-    await ch.untrack();
+    final state = _tracked;
+    // `updated_at` is left out: it differs every time and nothing reads it.
+    final key = state == null ? null : '${state['user_id']}|${state['screen']}';
+    if (key == _sentKey) return;
+    final now  = DateTime.now();
+    final wait = _budget.waitFor(now, leaving: state?['screen'] == null);
+    if (wait > Duration.zero) {
+      _trackTimer ??= Timer(wait, () {
+        _trackTimer = null;
+        _flushPresence();
+      });
+      return;
+    }
+    _budget.record(now);
+    _sentKey = key;
+    (state == null ? ch.untrack() : ch.track(state)).ignore();
   }
 
   void dispose() {

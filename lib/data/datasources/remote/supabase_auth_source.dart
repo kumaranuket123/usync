@@ -19,7 +19,7 @@ class SupabaseAuthSource {
 
   Future<void>? _googleInit;
 
-  Future<void> _ensureGoogleInit() => _googleInit ??= GoogleSignIn.instance.initialize(
+  Future<void> ensureGoogleInit() => _googleInit ??= GoogleSignIn.instance.initialize(
         serverClientId: GoogleConfig.webClientId.isEmpty ? null : GoogleConfig.webClientId,
         clientId:       GoogleConfig.iosClientId.isEmpty ? null : GoogleConfig.iosClientId,
       );
@@ -28,7 +28,7 @@ class SupabaseAuthSource {
   /// session. A first sign-in creates the account (the `handle_new_user` trigger
   /// makes the `profiles` row). Throws [GoogleSignInException] if cancelled.
   Future<User> signInWithGoogle() async {
-    await _ensureGoogleInit();
+    await ensureGoogleInit();
     final account = await GoogleSignIn.instance.authenticate();
     final idToken = account.authentication.idToken;
     if (idToken == null) throw const AuthException('Google did not return an ID token.');
@@ -40,7 +40,7 @@ class SupabaseAuthSource {
     await _auth.signOut();
     // Forget the chosen Google account so the next sign-in shows the picker.
     try {
-      await _ensureGoogleInit();
+      await ensureGoogleInit();
       await GoogleSignIn.instance.signOut();
     } catch (_) {}
   }

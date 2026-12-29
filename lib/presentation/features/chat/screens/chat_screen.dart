@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:gal/gal.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../../core/constants/route_names.dart';
 import '../../../../core/services/chat_sound.dart';
 import '../../../../core/services/secure_screen.dart';
 import '../../../../core/services/share_intake_service.dart';
@@ -30,6 +32,7 @@ import '../../../shared/widgets/neon_back_button.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../bloc/chat_bloc.dart';
 import '../bloc/incoming_message.dart';
+import 'jump_to_latest.dart';
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({super.key, this.share});
@@ -61,14 +64,24 @@ class ChatScreen extends StatelessWidget {
         // (in the background the push notification does it).
         child: BlocListener<ChatBloc, ChatState>(
           listenWhen: (a, b) =>
-              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && partnerMessageArrived(a, b),
+              _chatOnTop(context) && partnerMessageArrived(a, b),
           listener: (_, __) => _sentSound.playReceived(),
-          child: const _Body(),
+          // A quieter cue when the three dots appear.
+          child: BlocListener<ChatBloc, ChatState>(
+            listenWhen: (a, b) =>
+                _chatOnTop(context) && !a.partnerTyping && b.partnerTyping,
+            listener: (_, __) => _sentSound.playTyping(),
+            child: const _Body(),
+          ),
         ),
       ),
     );
   }
 }
+
+/// The app is in front and no other screen covers the chat.
+bool _chatOnTop(BuildContext context) =>
+    WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && (ModalRoute.of(context)?.isCurrent ?? true);
 
 /// The pop when you send and the chime when a message arrives (like WhatsApp); one set of players for the whole chat.
 final _sentSound = ChatSound();
@@ -100,7 +113,20 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _bloc.add(ChatVisibilityChanged(visible: state == AppLifecycleState.resumed));
+      _bloc.add(ChatVisibilityChanged(visible: state == AppLifecycleState.resumed && !_covered));
+
+  /// The media screen is on top: nothing in the chat counts as looked at, and the partner's messages still
+  /// send a notification.
+  bool _covered = false;
+
+  Future<void> _openMedia() async {
+    _covered = true;
+    _bloc.add(ChatVisibilityChanged(visible: false));
+    await context.push(RouteNames.chatMedia);
+    if (!mounted) return;
+    _covered = false;
+    _bloc.add(ChatVisibilityChanged(visible: true));
+  }
 
   /// Scrolls to the message [id] (a reply's original) and flashes it. Older pages are loaded when it is
   /// further back; if it is gone (deleted, vanished) the user is told.
@@ -166,88 +192,145 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Private chat', style: AppTextStyles.h2.copyWith(fontSize: 22)),
-                        BlocSelector<ChatBloc, ChatState, bool>(
-                          selector: (s) => s.partnerTyping,
-                          builder: (_, typing) => Text(
-                            typing ? 'typing…' : '🔒 Encrypted',
-                            style: typing ? AppTextStyles.label.copyWith(color: AppColors.online, fontWeight: FontWeight.w600) : AppTextStyles.label,
-                          ),
-                        ),
+                        Text('🔒 Encrypted', style: AppTextStyles.label),
                       ],
                     ),
                   ),
                   const _TimerButton(),
                   const SizedBox(width: 8),
-                  const _MoreButton(),
+                  _MoreButton(onMedia: _openMedia),
                 ],
               ),
             ),
             Expanded(
-              child: BlocBuilder<ChatBloc, ChatState>(
-                builder: (context, state) {
-                  if (state.loading) return const Center(child: LoadingDots());
-                  if (state.messages.isEmpty && state.notices.isEmpty) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 32),
-                        child: Text(
-                          'Say something sweet.\nMessages, photos and voice notes only you two can read. They stay on your phones until you delete them; tap the timer if you want them to vanish after being read.',
-                          style: AppTextStyles.bodyMuted,
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    );
-                  }
-                  // Messages and "timer changed" lines in the order they happened; the newest is at the bottom.
-                  final items = <({DateTime at, Object item})>[
-                    for (final m in state.messages) (at: m.createdAt, item: m),
-                    for (final n in state.notices) (at: n.at, item: n),
-                  ]..sort((a, b) => b.at.compareTo(a.at));
-                  _order = [for (final i in items) i.item is ChatMessage ? (i.item as ChatMessage).id : ''];
-                  return NotificationListener<ScrollNotification>(
-                    // Near the top (the end of a reversed list): bring in an older page.
-                    onNotification: (n) {
-                      if (state.hasOlder && n.metrics.extentAfter < 400) context.read<ChatBloc>().add(ChatOlderRequested());
-                      return false;
-                    },
-                    child: ListView.builder(
-                      controller: _scroll,
-                      reverse: true, // newest at the bottom, and the list stays there
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                      itemCount: items.length,
-                      itemBuilder: (_, i) {
-                        final item = items[i].item;
-                        final Widget row;
-                        if (item is ChatTimerNotice) {
-                          row = _TimerNoticeLine(key: ValueKey(item), notice: item);
-                        } else {
-                          final m = item as ChatMessage;
-                          row = KeyedSubtree(
-                            key: _keys.putIfAbsent(m.id, GlobalKey.new),
-                            child: _Bubble(key: ValueKey(m.id), message: m, state: state, highlighted: _highlight == m.id),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: BlocBuilder<ChatBloc, ChatState>(
+                      builder: (context, state) {
+                        if (state.loading) return const Center(child: LoadingDots());
+                        if (state.messages.isEmpty && state.notices.isEmpty) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 32),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    'Say something sweet.\nMessages, photos and voice notes only you two can read. They stay on your phones until you delete them; tap the timer if you want them to vanish after being read.',
+                                    style: AppTextStyles.bodyMuted,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  TextButton(
+                                    onPressed: () => context.push(RouteNames.backup),
+                                    child: const Text('New phone? Restore your chat backup'),
+                                  ),
+                                ],
+                              ),
+                            ),
                           );
                         }
-                        // The list is newest first, so the next item is the older one: a new day starts here
-                        // when that one is from another day (or there is none).
-                        final startsDay = i == items.length - 1 || !_sameDay(items[i + 1].at, items[i].at);
-                        if (!startsDay) return row;
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [_DayLabel(day: items[i].at), row],
+                        // Messages and "timer changed" lines in the order they happened; the newest is at the bottom.
+                        final items = <({DateTime at, Object item})>[
+                          for (final m in state.messages) (at: m.createdAt, item: m),
+                          for (final n in state.notices) (at: n.at, item: n),
+                        ]..sort((a, b) => b.at.compareTo(a.at));
+                        _order = [for (final i in items) i.item is ChatMessage ? (i.item as ChatMessage).id : ''];
+                        return NotificationListener<ScrollNotification>(
+                          // Near the top (the end of a reversed list): bring in an older page.
+                          onNotification: (n) {
+                            if (state.hasOlder && n.metrics.extentAfter < 400) context.read<ChatBloc>().add(ChatOlderRequested());
+                            return false;
+                          },
+                          child: ListView.builder(
+                            controller: _scroll,
+                            reverse: true, // newest at the bottom, and the list stays there
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                            itemCount: items.length,
+                            itemBuilder: (_, i) {
+                              final item = items[i].item;
+                              final Widget row;
+                              if (item is ChatTimerNotice) {
+                                row = _TimerNoticeLine(key: ValueKey(item), notice: item);
+                              } else {
+                                final m = item as ChatMessage;
+                                row = KeyedSubtree(
+                                  key: _keys.putIfAbsent(m.id, GlobalKey.new),
+                                  child: _Bubble(key: ValueKey(m.id), message: m, state: state, highlighted: _highlight == m.id),
+                                );
+                              }
+                              // The list is newest first, so the next item is the older one: a new day starts here
+                              // when that one is from another day (or there is none).
+                              final startsDay = i == items.length - 1 || !_sameDay(items[i + 1].at, items[i].at);
+                              if (!startsDay) return row;
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [_DayLabel(day: items[i].at), row],
+                              );
+                            },
+                          ),
                         );
                       },
                     ),
-                  );
-                },
+                  ),
+                  Positioned(
+                    right: 12,
+                    bottom: 8,
+                    child: BlocBuilder<ChatBloc, ChatState>(
+                      buildWhen: (a, b) => a.messages != b.messages,
+                      builder: (_, state) => JumpToLatest(scroll: _scroll, messages: state.messages, userId: state.userId),
+                    ),
+                  ),
+                ],
               ),
             ),
+            const _TypingIndicator(),
             const _InputBar(),
           ],
         ),
       ),
     );
   }
+}
+
+/// Three moving dots in a partner-side bubble, just above the message box, while the partner is typing.
+class _TypingIndicator extends StatelessWidget {
+  const _TypingIndicator();
+
+  @override
+  Widget build(BuildContext context) => BlocSelector<ChatBloc, ChatState, bool>(
+        selector: (s) => s.partnerTyping,
+        builder: (_, typing) => AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          alignment: Alignment.bottomLeft,
+          child: !typing
+              ? const SizedBox(width: double.infinity)
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: Semantics(
+                    label: 'Your partner is typing',
+                    liveRegion: true,
+                    child: Container(
+                      margin: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppColors.cyan.withValues(alpha: 0.14),
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(16),
+                          topRight: Radius.circular(16),
+                          bottomLeft: Radius.circular(4),
+                          bottomRight: Radius.circular(16),
+                        ),
+                        border: Border.all(color: AppColors.cyan.withValues(alpha: 0.5)),
+                      ),
+                      child: const LoadingDots(color: AppColors.cyan),
+                    ),
+                  ),
+                ),
+        ),
+      );
 }
 
 bool _sameDay(DateTime a, DateTime b) {
@@ -684,7 +767,7 @@ class _ImageContentState extends State<_ImageContent> {
     showDialog<void>(
       context: context,
       barrierColor: Colors.black,
-      builder: (_) => _PhotoGallery(bloc: bloc, photos: photos, initial: start < 0 ? 0 : start),
+      builder: (_) => PhotoGallery(load: bloc.loadMedia, photos: photos, initial: start < 0 ? 0 : start),
     );
   }
 
@@ -734,24 +817,24 @@ class _ImageContentState extends State<_ImageContent> {
 }
 
 /// Full-screen photos of the chat, like a gallery: swipe sideways for the next or previous one, pinch to zoom.
-class _PhotoGallery extends StatefulWidget {
-  const _PhotoGallery({required this.bloc, required this.photos, required this.initial});
-  final ChatBloc bloc;
+class PhotoGallery extends StatefulWidget {
+  const PhotoGallery({super.key, required this.load, required this.photos, required this.initial});
+  final Future<Uint8List?> Function(ChatMessage message) load;
   final List<ChatMessage> photos;
   final int initial;
 
   @override
-  State<_PhotoGallery> createState() => _PhotoGalleryState();
+  State<PhotoGallery> createState() => _PhotoGalleryState();
 }
 
-class _PhotoGalleryState extends State<_PhotoGallery> {
+class _PhotoGalleryState extends State<PhotoGallery> {
   late final PageController _pages = PageController(initialPage: widget.initial);
   late int _index = widget.initial;
   /// Zoomed in: the picture takes the finger, so paging is paused until it is zoomed out again.
   bool _zoomed = false;
   final _loads = <String, Future<Uint8List?>>{};
 
-  Future<Uint8List?> _bytes(ChatMessage m) => _loads.putIfAbsent(m.id, () => widget.bloc.loadMedia(m));
+  Future<Uint8List?> _bytes(ChatMessage m) => _loads.putIfAbsent(m.id, () => widget.load(m));
 
   @override
   void dispose() {
@@ -998,7 +1081,6 @@ class _InputBarState extends State<_InputBar> {
     _sentSound.playSent();
     _text.clear();
     setState(_staged.clear);
-    HapticUtil.light();
   }
 
   Future<void> _pickImage() async {
@@ -1346,7 +1428,8 @@ class _StagedPhotos extends StatelessWidget {
 
 /// Header menu: clear the whole chat.
 class _MoreButton extends StatelessWidget {
-  const _MoreButton();
+  const _MoreButton({required this.onMedia});
+  final VoidCallback onMedia;
 
   Future<void> _clear(BuildContext context) async {
     final bloc = context.read<ChatBloc>();
@@ -1374,9 +1457,17 @@ class _MoreButton extends StatelessWidget {
         tooltip: 'More',
         color: AppColors.bg2,
         icon: const Icon(Icons.more_vert, color: AppColors.textMuted),
-        onSelected: (_) => _clear(context),
-        itemBuilder: (_) => const [
+        onSelected: (value) => value == 'media' ? onMedia() : _clear(context),
+        itemBuilder: (_) => [
           PopupMenuItem(
+            value: 'media',
+            child: Row(children: [
+              const Icon(Icons.photo_library_outlined, color: AppColors.textPrimary, size: 20),
+              const SizedBox(width: 10),
+              Text('Chat media', style: AppTextStyles.body),
+            ]),
+          ),
+          const PopupMenuItem(
             value: 'clear',
             child: Row(children: [
               Icon(Icons.delete_sweep_outlined, color: AppColors.error, size: 20),

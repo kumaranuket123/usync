@@ -28,6 +28,7 @@ class AuthRepository implements IAuthRepository {
     this.wipeKeys,
     this.cancelReminders,
     this.clearChat,
+    this.deleteBackup,
   });
 
   final SupabaseAuthSource authSource;
@@ -44,6 +45,8 @@ class AuthRepository implements IAuthRepository {
   final Future<void> Function()? cancelReminders;
   /// Forgets the chat history kept on this phone.
   final Future<void> Function()? clearChat;
+  /// Removes the account's chat backup from the user's Drive (account deletion only).
+  final Future<void> Function(String userId)? deleteBackup;
 
   @override
   Stream<AppUser?> watchAuthState() {
@@ -108,6 +111,9 @@ class AuthRepository implements IAuthRepository {
     final coupleId = (await getCurrentUser())?.coupleId;
     if (coupleId != null) await storage.removeFolder(coupleId);
     await client.rpc('delete_my_account');
+    // Only once the account is really gone, and while Google is still signed in.
+    final dropBackup = deleteBackup;
+    if (dropBackup != null) await _quietly(() => dropBackup(uid).timeout(const Duration(seconds: 20)));
     await _quietly(LocalMemoryImages.deleteAll);
     // The keys were only ever for this account: nothing may be left on this phone.
     final wipe = wipeKeys;

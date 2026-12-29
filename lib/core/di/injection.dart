@@ -1,3 +1,4 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -35,6 +36,10 @@ import '../../data/datasources/local/chat_local_source.dart';
 import '../../data/datasources/local/notification_local_source.dart';
 import '../../data/datasources/remote/chat_media_source.dart';
 import '../../data/repositories/chat_repository.dart';
+import '../../data/datasources/remote/drive_backup_source.dart';
+import '../../data/repositories/backup_repository.dart';
+import '../../domain/repositories/i_backup_repository.dart';
+import '../../presentation/features/backup/bloc/backup_bloc.dart';
 import '../../data/repositories/game_repository.dart';
 import '../../data/repositories/pen_fight_repository.dart';
 import '../../data/repositories/slap_repository.dart';
@@ -77,6 +82,7 @@ import '../../presentation/features/mood_insights/bloc/mood_insights_bloc.dart';
 import '../../presentation/features/long_distance/bloc/long_distance_bloc.dart';
 import '../../presentation/features/bucket/bloc/bucket_bloc.dart';
 import '../../presentation/features/chat/bloc/chat_bloc.dart';
+import '../../presentation/features/chat/bloc/chat_media_bloc.dart';
 import '../../presentation/features/games/bloc/cards_bloc.dart';
 import '../../presentation/features/games/bloc/games_bloc.dart';
 import '../../presentation/features/games/bloc/quiz_bloc.dart';
@@ -160,6 +166,7 @@ Future<void> setupLocator() async {
       channels: getIt(),
       storage: getIt(),
       wipeKeys: (userId) => getIt<KeyServiceFor>()(userId).clearAll(),
+      deleteBackup: (userId) => getIt<BackupRepository>().deleteSilently(userId),
       cancelReminders: () => getIt<ReminderService>().cancelAll(),
       clearChat: () async {
         await getIt<IChatRepository>().reset();
@@ -237,6 +244,19 @@ Future<void> setupLocator() async {
       local: getIt(),
     ),
   );
+  getIt.registerLazySingleton<BackupStore>(
+    () => DriveBackupSource(ensureInit: getIt<SupabaseAuthSource>().ensureGoogleInit),
+  );
+  getIt.registerLazySingleton<BackupRepository>(
+    () => BackupRepository(
+      store: getIt(), local: getIt(), cipher: getIt(), prefs: getIt(),
+      onMobileData: () async {
+        final links = await Connectivity().checkConnectivity();
+        return !links.contains(ConnectivityResult.wifi) && !links.contains(ConnectivityResult.ethernet);
+      },
+    ),
+  );
+  getIt.registerLazySingleton<IBackupRepository>(() => getIt<BackupRepository>());
   getIt.registerLazySingleton<IPenFightRepository>(
     () => PenFightRepository(channelSource: getIt()),
   );
@@ -334,6 +354,12 @@ Future<void> setupLocator() async {
   );
   getIt.registerFactory<ChatBloc>(
     () => ChatBloc(chatRepository: getIt()),
+  );
+  getIt.registerFactory<ChatMediaBloc>(
+    () => ChatMediaBloc(chatRepository: getIt()),
+  );
+  getIt.registerFactory<BackupBloc>(
+    () => BackupBloc(backupRepository: getIt()),
   );
   getIt.registerFactory<PenFightBloc>(
     () => PenFightBloc(gameRepository: getIt(), penRepository: getIt(), authRepository: getIt(), coupleRepository: getIt()),

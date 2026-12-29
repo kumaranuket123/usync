@@ -114,6 +114,11 @@ class _FakeChat implements IChatRepository {
   Future<void> startInbox({required String coupleId, required String userId}) async => inboxStarts++;
   @override
   Future<void> recheckInbox() async {}
+  var pulls = 0;
+  @override
+  Future<void> collectNow() async => pulls++;
+  @override
+  Stream<List<ChatMessage>> watchHistory() => changes.stream;
 
   @override
   Future<void> purgeExpired() async => purges++;
@@ -267,8 +272,9 @@ void main() {
     expect(repo.presence.last, 'leave');
   });
 
-  test('opening the chat starts collecting and drops expired messages', () async {
+  test('opening the chat starts collecting, fetches what is waiting now, and drops expired messages', () async {
     expect(repo.inboxStarts, 1);
+    expect(repo.pulls, 1, reason: 'the live connection may not have noticed the waiting messages yet');
     expect(repo.purges, 1);
   });
 

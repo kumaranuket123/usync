@@ -28,6 +28,7 @@ abstract final class RouteNames {
   static const String cards        = '/games/cards';
   static const String chat         = '/chat';
   static const String cycle        = '/cycle';
+  static const String chatMedia    = '/chat-media';
   static const String slap         = '/games/slap';
   static const String penFight     = '/games/pen-fight';
   static const String bucketList   = '/bucket-list';
@@ -39,5 +40,6 @@ abstract final class RouteNames {
   static const String alertSounds  = '/alert-sounds';
   static const String about        = '/about';
   static const String security     = '/security';
+  static const String backup       = '/backup';
   static const String paywall      = '/paywall';
 }
