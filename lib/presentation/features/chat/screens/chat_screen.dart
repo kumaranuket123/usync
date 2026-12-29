@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:gal/gal.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../../core/constants/route_names.dart';
 import '../../../../core/services/chat_sound.dart';
 import '../../../../core/services/secure_screen.dart';
 import '../../../../core/services/share_intake_service.dart';
@@ -61,14 +63,24 @@ class ChatScreen extends StatelessWidget {
         // (in the background the push notification does it).
         child: BlocListener<ChatBloc, ChatState>(
           listenWhen: (a, b) =>
-              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && partnerMessageArrived(a, b),
+              _chatOnTop(context) && partnerMessageArrived(a, b),
           listener: (_, __) => _sentSound.playReceived(),
-          child: const _Body(),
+          // A quieter cue when the three dots appear.
+          child: BlocListener<ChatBloc, ChatState>(
+            listenWhen: (a, b) =>
+                _chatOnTop(context) && !a.partnerTyping && b.partnerTyping,
+            listener: (_, __) => _sentSound.playTyping(),
+            child: const _Body(),
+          ),
         ),
       ),
     );
   }
 }
+
+/// The app is in front and no other screen covers the chat.
+bool _chatOnTop(BuildContext context) =>
+    WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && (ModalRoute.of(context)?.isCurrent ?? true);
 
 /// The pop when you send and the chime when a message arrives (like WhatsApp); one set of players for the whole chat.
 final _sentSound = ChatSound();
@@ -100,7 +112,20 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _bloc.add(ChatVisibilityChanged(visible: state == AppLifecycleState.resumed));
+      _bloc.add(ChatVisibilityChanged(visible: state == AppLifecycleState.resumed && !_covered));
+
+  /// The media screen is on top: nothing in the chat counts as looked at, and the partner's messages still
+  /// send a notification.
+  bool _covered = false;
+
+  Future<void> _openMedia() async {
+    _covered = true;
+    _bloc.add(ChatVisibilityChanged(visible: false));
+    await context.push(RouteNames.chatMedia);
+    if (!mounted) return;
+    _covered = false;
+    _bloc.add(ChatVisibilityChanged(visible: true));
+  }
 
   /// Scrolls to the message [id] (a reply's original) and flashes it. Older pages are loaded when it is
   /// further back; if it is gone (deleted, vanished) the user is told.
@@ -172,7 +197,7 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                   ),
                   const _TimerButton(),
                   const SizedBox(width: 8),
-                  const _MoreButton(),
+                  _MoreButton(onMedia: _openMedia),
                 ],
               ),
             ),
@@ -718,7 +743,7 @@ class _ImageContentState extends State<_ImageContent> {
     showDialog<void>(
       context: context,
       barrierColor: Colors.black,
-      builder: (_) => _PhotoGallery(bloc: bloc, photos: photos, initial: start < 0 ? 0 : start),
+      builder: (_) => PhotoGallery(load: bloc.loadMedia, photos: photos, initial: start < 0 ? 0 : start),
     );
   }
 
@@ -768,24 +793,24 @@ class _ImageContentState extends State<_ImageContent> {
 }
 
 /// Full-screen photos of the chat, like a gallery: swipe sideways for the next or previous one, pinch to zoom.
-class _PhotoGallery extends StatefulWidget {
-  const _PhotoGallery({required this.bloc, required this.photos, required this.initial});
-  final ChatBloc bloc;
+class PhotoGallery extends StatefulWidget {
+  const PhotoGallery({super.key, required this.load, required this.photos, required this.initial});
+  final Future<Uint8List?> Function(ChatMessage message) load;
   final List<ChatMessage> photos;
   final int initial;
 
   @override
-  State<_PhotoGallery> createState() => _PhotoGalleryState();
+  State<PhotoGallery> createState() => _PhotoGalleryState();
 }
 
-class _PhotoGalleryState extends State<_PhotoGallery> {
+class _PhotoGalleryState extends State<PhotoGallery> {
   late final PageController _pages = PageController(initialPage: widget.initial);
   late int _index = widget.initial;
   /// Zoomed in: the picture takes the finger, so paging is paused until it is zoomed out again.
   bool _zoomed = false;
   final _loads = <String, Future<Uint8List?>>{};
 
-  Future<Uint8List?> _bytes(ChatMessage m) => _loads.putIfAbsent(m.id, () => widget.bloc.loadMedia(m));
+  Future<Uint8List?> _bytes(ChatMessage m) => _loads.putIfAbsent(m.id, () => widget.load(m));
 
   @override
   void dispose() {
@@ -1032,7 +1057,6 @@ class _InputBarState extends State<_InputBar> {
     _sentSound.playSent();
     _text.clear();
     setState(_staged.clear);
-    HapticUtil.light();
   }
 
   Future<void> _pickImage() async {
@@ -1380,7 +1404,8 @@ class _StagedPhotos extends StatelessWidget {
 
 /// Header menu: clear the whole chat.
 class _MoreButton extends StatelessWidget {
-  const _MoreButton();
+  const _MoreButton({required this.onMedia});
+  final VoidCallback onMedia;
 
   Future<void> _clear(BuildContext context) async {
     final bloc = context.read<ChatBloc>();
@@ -1408,9 +1433,17 @@ class _MoreButton extends StatelessWidget {
         tooltip: 'More',
         color: AppColors.bg2,
         icon: const Icon(Icons.more_vert, color: AppColors.textMuted),
-        onSelected: (_) => _clear(context),
-        itemBuilder: (_) => const [
+        onSelected: (value) => value == 'media' ? onMedia() : _clear(context),
+        itemBuilder: (_) => [
           PopupMenuItem(
+            value: 'media',
+            child: Row(children: [
+              const Icon(Icons.photo_library_outlined, color: AppColors.textPrimary, size: 20),
+              const SizedBox(width: 10),
+              Text('Chat media', style: AppTextStyles.body),
+            ]),
+          ),
+          const PopupMenuItem(
             value: 'clear',
             child: Row(children: [
               Icon(Icons.delete_sweep_outlined, color: AppColors.error, size: 20),

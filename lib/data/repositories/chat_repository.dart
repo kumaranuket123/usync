@@ -431,6 +431,41 @@ class ChatRepository implements IChatRepository {
   }
 
   @override
+  Stream<List<ChatMessage>> watchHistory() {
+    late final StreamController<List<ChatMessage>> out;
+    StreamSubscription<void>? sub;
+    var busy = false, again = false;
+
+    Future<void> emit() async {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      try {
+        do {
+          again = false;
+          final rows = await local.page(limit: local.count);
+          if (!out.isClosed) out.add([for (final r in rows) ChatMessageModel.fromMap(r)]);
+        } while (again);
+      } catch (e) {
+        debugPrint('Could not read the chat: ${e.runtimeType}');
+      } finally {
+        busy = false;
+      }
+    }
+
+    out = StreamController<List<ChatMessage>>(
+      onListen: () {
+        sub = local.changes.listen((_) => unawaited(emit()));
+        unawaited(emit());
+      },
+      onCancel: () => sub?.cancel(),
+    );
+    return out.stream;
+  }
+
+  @override
   Future<bool> loadOlder() async {
     if (!_hasOlder) return false;
     _window += pageSize;

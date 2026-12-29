@@ -3,6 +3,7 @@ package com.crn.usync
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -42,6 +43,21 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
         }
+        // The chat's sounds and vibrations follow the ringer switch (see ChatSound).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "usync/ringer")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "mode") {
+                    result.success(
+                        when (getSystemService(AudioManager::class.java).ringerMode) {
+                            AudioManager.RINGER_MODE_SILENT -> "silent"
+                            AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+                            else -> "normal"
+                        }
+                    )
+                } else {
+                    result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "usync/secure_screen")
             .setMethodCallHandler { call, result ->
                 if (call.method == "set") {

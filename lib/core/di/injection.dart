@@ -77,6 +77,7 @@ import '../../presentation/features/mood_insights/bloc/mood_insights_bloc.dart';
 import '../../presentation/features/long_distance/bloc/long_distance_bloc.dart';
 import '../../presentation/features/bucket/bloc/bucket_bloc.dart';
 import '../../presentation/features/chat/bloc/chat_bloc.dart';
+import '../../presentation/features/chat/bloc/chat_media_bloc.dart';
 import '../../presentation/features/games/bloc/cards_bloc.dart';
 import '../../presentation/features/games/bloc/games_bloc.dart';
 import '../../presentation/features/games/bloc/quiz_bloc.dart';
@@ -334,6 +335,9 @@ Future<void> setupLocator() async {
   );
   getIt.registerFactory<ChatBloc>(
     () => ChatBloc(chatRepository: getIt()),
+  );
+  getIt.registerFactory<ChatMediaBloc>(
+    () => ChatMediaBloc(chatRepository: getIt()),
   );
   getIt.registerFactory<PenFightBloc>(
     () => PenFightBloc(gameRepository: getIt(), penRepository: getIt(), authRepository: getIt(), coupleRepository: getIt()),

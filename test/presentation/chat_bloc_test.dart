@@ -117,6 +117,8 @@ class _FakeChat implements IChatRepository {
   var pulls = 0;
   @override
   Future<void> collectNow() async => pulls++;
+  @override
+  Stream<List<ChatMessage>> watchHistory() => changes.stream;
 
   @override
   Future<void> purgeExpired() async => purges++;

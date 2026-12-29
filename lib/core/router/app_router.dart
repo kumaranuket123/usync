@@ -13,6 +13,7 @@ import '../../presentation/features/mood/screens/mood_screen.dart';
 import '../../presentation/features/mood_insights/screens/mood_insights_screen.dart';
 import '../../presentation/features/activity/screens/activity_screen.dart';
 import '../../presentation/features/bucket/screens/bucket_list_screen.dart';
+import '../../presentation/features/chat/screens/chat_media_screen.dart';
 import '../../presentation/features/chat/screens/chat_screen.dart';
 import '../../presentation/features/games/screens/cards_screen.dart';
 import '../../presentation/features/games/screens/games_hub_screen.dart';
@@ -138,6 +139,11 @@ abstract final class AppRouter {
         parentNavigatorKey: _rootKey,
         // `extra` is a text to send as the first message (a shared conversation card).
         builder: (_, state) => ChatScreen(share: state.extra is String ? state.extra as String : null),
+      ),
+      GoRoute(
+        path: RouteNames.chatMedia,
+        parentNavigatorKey: _rootKey,
+        builder: (_, __) => const ChatMediaScreen(),
       ),
       GoRoute(
         path: RouteNames.games,

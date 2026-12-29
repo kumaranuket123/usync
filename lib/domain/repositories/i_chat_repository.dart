@@ -39,6 +39,10 @@ abstract interface class IChatRepository {
   /// also drop those whose [ChatMessage.expiresAt] has passed.
   Stream<List<ChatMessage>> watchMessages(String coupleId);
 
+  /// Every message on this phone, oldest first, updated live (for the media screen; the chat itself reads a
+  /// page at a time with [watchMessages]). Photo and voice bytes are not included: see [loadMedia].
+  Stream<List<ChatMessage>> watchHistory();
+
   /// Adds one more page of older messages to what [watchMessages] reports. Returns whether even older ones remain.
   Future<bool> loadOlder();
 
