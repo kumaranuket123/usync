@@ -152,6 +152,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onChanged: (v) => context.read<SettingsBloc>().add(ToggleChanged(key: 'haptic', value: v))),
 
                       _SectionLabel('STORAGE'),
+                      _Row('☁️', const Color(0x1F00D4FF), 'Chat backup', 'Encrypted copy in your Google Drive',
+                          onTap: () => context.push(RouteNames.backup)),
                       _ToggleRow('🖼️', const Color(0x1FFF6EC7), 'Save older memories to gallery',
                           'Copy pictures moved off the server into your "Usync" album',
                           value: settings.galleryBackupEnabled,

@@ -20,8 +20,18 @@ void main() {
     for (var i = 0; i < 5; i++) {
       budget.record(at(i * 1000));
     }
+    expect(budget.waitFor(at(5000), leaving: true), const Duration(seconds: 26));
+    expect(budget.waitFor(at(31000), leaving: true), Duration.zero);
+    expect(budget.waitFor(at(31000)), const Duration(seconds: 1));
+  });
+
+  test('one call is kept for leaving a screen', () {
+    final budget = PresenceBudget();
+    for (var i = 0; i < 4; i++) {
+      budget.record(at(i * 1000));
+    }
     expect(budget.waitFor(at(5000)), const Duration(seconds: 26));
-    expect(budget.waitFor(at(31000)), Duration.zero);
+    expect(budget.waitFor(at(5000), leaving: true), Duration.zero);
   });
 
   test('never allows more than 5 calls in any 30 seconds', () {

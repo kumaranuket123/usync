@@ -213,10 +213,19 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                           return Center(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 32),
-                              child: Text(
-                                'Say something sweet.\nMessages, photos and voice notes only you two can read. They stay on your phones until you delete them; tap the timer if you want them to vanish after being read.',
-                                style: AppTextStyles.bodyMuted,
-                                textAlign: TextAlign.center,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    'Say something sweet.\nMessages, photos and voice notes only you two can read. They stay on your phones until you delete them; tap the timer if you want them to vanish after being read.',
+                                    style: AppTextStyles.bodyMuted,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  TextButton(
+                                    onPressed: () => context.push(RouteNames.backup),
+                                    child: const Text('New phone? Restore your chat backup'),
+                                  ),
+                                ],
                               ),
                             ),
                           );

@@ -52,4 +52,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(scroll.offset, 0);
   });
+
+  testWidgets('your own send goes down even when this phone\'s clock is behind', (tester) async {
+    await tester.pumpWidget(chat([msg(1), msg(9)]));
+    scroll.jumpTo(3000);
+    await tester.pump();
+
+    final mine = ChatMessage(
+        id: 'x', coupleId: 'c', senderId: 'me', kind: ChatKind.text, createdAt: DateTime(2026, 1, 1, 0, 7), text: 'x', pending: true);
+    await tester.pumpWidget(chat([msg(1), mine, msg(9)]));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+  });
 }

@@ -35,6 +35,7 @@ abstract final class TrustCopy {
   static const services = [
     'Supabase stores your account and your encrypted data.',
     'Google handles sign-in and delivers push notifications.',
+    'Google Drive keeps your chat backup, only if you make one. It is encrypted; Google sees file names, sizes and times.',
     'OpenStreetMap draws the map on the location screen (it sees the area you view).',
   ];
 }

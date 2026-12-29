@@ -10,12 +10,16 @@ class PresenceBudget {
 
   final _calls = <DateTime>[];
 
-  /// How long to wait before the next call; zero when it may go now.
-  Duration waitFor(DateTime now) {
+  /// How long to wait before the next call; zero when it may go now. One call of the window is kept for
+  /// [leaving] a screen: announcing a screen waits sooner, so taking it back is never held up (a partner who
+  /// thinks we are still in the chat would get no push).
+  Duration waitFor(DateTime now, {bool leaving = false}) {
     _calls.removeWhere((at) => now.difference(at) >= window);
     if (_calls.isEmpty) return Duration.zero;
     final gap  = minGap - now.difference(_calls.last);
-    final full = _calls.length < maxCalls ? Duration.zero : window - now.difference(_calls.first);
+    final limit = leaving ? maxCalls : maxCalls - 1;
+    // The wait ends when enough of the oldest calls have left the window.
+    final full = _calls.length < limit ? Duration.zero : window - now.difference(_calls[_calls.length - limit]);
     final wait = gap > full ? gap : full;
     return wait > Duration.zero ? wait : Duration.zero;
   }

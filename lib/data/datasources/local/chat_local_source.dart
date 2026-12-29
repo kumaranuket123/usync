@@ -145,9 +145,13 @@ class ChatLocalSource {
 
   /// Adds or replaces a message. Its place in the chat follows `at`; when `at` changes (the server's time
   /// replaces the phone's), the message moves.
-  Future<void> put(Map<String, dynamic> m, {Uint8List? media}) => _locked(() => _put(m, media: media));
+  /// With [notify] false nothing is announced; a bulk writer calls [notifyChanged] once at the end.
+  Future<void> put(Map<String, dynamic> m, {Uint8List? media, bool notify = true}) =>
+      _locked(() => _put(m, media: media, notify: notify));
 
-  Future<void> _put(Map<String, dynamic> m, {Uint8List? media}) async {
+  void notifyChanged() => _changes.add(null);
+
+  Future<void> _put(Map<String, dynamic> m, {Uint8List? media, bool notify = true}) async {
     final id = m['id'] as String;
     final old = _index.get(id) as Map<dynamic, dynamic>?;
     var at = m['at'] as int;
@@ -170,7 +174,7 @@ class ChatLocalSource {
     await _messages.put(key, m);
     await _index.put(id, _entry(m, key));
     if (media != null) await _media.put(id, media);
-    _changes.add(null);
+    if (notify) _changes.add(null);
   }
 
   /// Changes one message with [change]; false when it is not here.

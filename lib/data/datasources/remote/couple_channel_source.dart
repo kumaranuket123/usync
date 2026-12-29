@@ -212,7 +212,7 @@ class CoupleChannel {
     final key = state == null ? null : '${state['user_id']}|${state['screen']}';
     if (key == _sentKey) return;
     final now  = DateTime.now();
-    final wait = _budget.waitFor(now);
+    final wait = _budget.waitFor(now, leaving: state?['screen'] == null);
     if (wait > Duration.zero) {
       _trackTimer ??= Timer(wait, () {
         _trackTimer = null;

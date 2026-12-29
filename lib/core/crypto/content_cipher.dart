@@ -41,6 +41,13 @@ class ContentCipher {
     return uid != null && await keysFor(uid).hasCoupleKey(coupleId);
   }
 
+  /// A short fingerprint of the couple key, to tell files sealed with different keys apart. It reveals
+  /// nothing about the key.
+  Future<String> keyId(String coupleId) async {
+    final hash = await Sha256().hash(await (await _key(coupleId)).extractBytes());
+    return hash.bytes.take(6).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
   static bool isEncrypted(String? value) => value != null && value.startsWith(CryptoService.envelopePrefix);
 
   /// Seals [content] for one field of one row. Throws [EncryptionNotReady] without the couple key.

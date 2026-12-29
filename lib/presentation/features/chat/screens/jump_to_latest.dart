@@ -39,7 +39,12 @@ class _JumpToLatestState extends State<JumpToLatest> {
       final newest = old.messages.map((m) => m.createdAt).reduce((a, b) => a.isAfter(b) ? a : b);
       // Newer than everything before: an older page scrolled in does not count.
       final arrived = widget.messages.where((m) => !known.contains(m.id) && m.createdAt.isAfter(newest));
-      if (arrived.any((m) => m.isMine(widget.userId))) {
+      // Your own send is timed by this phone, which may be behind the server: a waiting message counts when
+      // it is merely newer than the oldest one shown (an older page is older than that).
+      final oldest = old.messages.map((m) => m.createdAt).reduce((a, b) => a.isBefore(b) ? a : b);
+      final sent = widget.messages.any((m) =>
+          !known.contains(m.id) && m.isMine(widget.userId) && m.createdAt.isAfter(m.pending ? oldest : newest));
+      if (sent) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _toLatest());
       } else if (_away) {
         _unseen.addAll(arrived.map((m) => m.id));

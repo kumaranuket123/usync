@@ -5,6 +5,8 @@ import 'package:get_it/get_it.dart';
 
 import '../../../core/services/chat_inbox_sync.dart';
 import '../../../data/repositories/legacy_content_sealer.dart';
+import '../../../domain/repositories/i_auth_repository.dart';
+import '../../../domain/repositories/i_backup_repository.dart';
 import '../../../domain/repositories/i_chat_repository.dart';
 import '../../../domain/repositories/i_encryption_repository.dart';
 import '../../../domain/repositories/i_notification_repository.dart';
@@ -55,6 +57,15 @@ class _EncryptionSyncGateState extends State<EncryptionSyncGate> with WidgetsBin
     if (GetIt.I.isRegistered<INotificationRepository>()) await GetIt.I<INotificationRepository>().collect(); // never throws
     // With the keys in step, content written before encryption is sealed (only this person's own rows).
     if (GetIt.I.isRegistered<LegacyContentSealer>()) await GetIt.I<LegacyContentSealer>().runIfDue(); // never throws
+    await _backUpIfDue();
+  }
+
+  Future<void> _backUpIfDue() async {
+    if (!GetIt.I.isRegistered<IBackupRepository>() || !GetIt.I.isRegistered<IAuthRepository>()) return;
+    final user = await GetIt.I<IAuthRepository>().getCurrentUser().catchError((_) => null);
+    final coupleId = user?.coupleId;
+    if (user == null || coupleId == null) return;
+    await GetIt.I<IBackupRepository>().runIfDue(userId: user.id, coupleId: coupleId); // never throws
   }
 
   @override

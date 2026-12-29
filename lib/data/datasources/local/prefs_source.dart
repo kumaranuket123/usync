@@ -38,6 +38,33 @@ class PrefsSource {
   int? get chatTimerSeconds => prefs.getInt('chat_timer_seconds');
   Future<void> setChatTimerSeconds(int seconds) => prefs.setInt('chat_timer_seconds', seconds);
 
+  // ── Chat backup ───────────────────────────────────────────────
+  String? get backupFrequency => prefs.getString('backup_frequency');
+  Future<void> setBackupFrequency(String name) => prefs.setString('backup_frequency', name);
+  bool get backupIncludeMedia => prefs.getBool('backup_media') ?? true;
+  Future<void> setBackupIncludeMedia(bool on) => prefs.setBool('backup_media', on);
+  bool get backupMobileData => prefs.getBool('backup_mobile_data') ?? false;
+  Future<void> setBackupMobileData(bool on) => prefs.setBool('backup_mobile_data', on);
+
+  /// Whose chat (`userId:coupleId`) this install last backed up or restored, and when.
+  String? get backupOwner => prefs.getString('backup_owner');
+  DateTime? get backupAt => DateTime.tryParse(prefs.getString('backup_at') ?? '');
+
+  bool get backupPaused => prefs.getBool('backup_paused') ?? false;
+  Future<void> setBackupPaused() => prefs.setBool('backup_paused', true);
+
+  Future<void> setBackupDone(String owner, DateTime at) async {
+    await prefs.remove('backup_paused');
+    await prefs.setString('backup_owner', owner);
+    await prefs.setString('backup_at', at.toIso8601String());
+  }
+
+  Future<void> clearBackupDone() async {
+    await prefs.remove('backup_owner');
+    await prefs.remove('backup_at');
+    await prefs.remove('backup_paused');
+  }
+
   // ── Push token ────────────────────────────────────────────────
   /// The token last written to the server for [uid] and when (ms since epoch).
   ({String token, int savedAt})? fcmSaved(String uid) {
@@ -80,6 +107,11 @@ class PrefsSource {
     await prefs.remove('setting_gallery_backup');
     await prefs.remove('gallery_saved_ids');
     await prefs.remove('cycle_tint');
+    // The chat is wiped at sign-out, so this phone must not overwrite the backup afterwards.
+    await prefs.remove('backup_frequency');
+    await prefs.remove('backup_media');
+    await prefs.remove('backup_mobile_data');
+    await clearBackupDone();
     // Preserve theme_id, haptics and animations across sign-out: those are about the phone.
   }
 }

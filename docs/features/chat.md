@@ -1,6 +1,6 @@
 # Feature: Private chat
 
-A WhatsApp / Signal style chat between the two partners: text, photos and voice notes. Everything is end-to-end encrypted on the phone. **The history lives on the phones**: the server is only a mailbox that holds a message until the partner's phone has saved it and said so, then deletes it. Messages stay on the phones until someone deletes them, unless the couple turns on the optional vanish timer. There is no backup: a lost, wiped or reinstalled phone loses its history (new messages still arrive).
+A WhatsApp / Signal style chat between the two partners: text, photos and voice notes. Everything is end-to-end encrypted on the phone. **The history lives on the phones**: the server is only a mailbox that holds a message until the partner's phone has saved it and said so, then deletes it. Messages stay on the phones until someone deletes them, unless the couple turns on the optional vanish timer. A lost, wiped or reinstalled phone loses its history unless it was backed up (see [backup.md](backup.md)); new messages still arrive.
 
 ## Screen: Private chat (`/chat`)
 Opened from the Home "Chat" pill, the Activity tab card, and a chat notification in the notification list.
@@ -64,7 +64,7 @@ Opened from the Home "Chat" pill, the Activity tab card, and a chat notification
 - **Offline**: sends and receipts wait in the outbox and go in order when the connection is back; the bubble shows a clock until then.
 - **Partner offline**: the message waits in the mailbox (14 days); "Delete for everyone" and "Clear for both" reach them when they next collect.
 - **Microphone / camera / photos denied**: the person is told to allow the microphone, or the photo cannot be opened.
-- **New phone or reinstall**: history is gone (no backup); messages still in the mailbox are delivered.
+- **New phone or reinstall**: history is gone unless restored from a Google Drive backup ([backup.md](backup.md)); messages still in the mailbox are delivered.
 - **Delete for everyone is best effort**: a partner who already read or saved the message elsewhere, or an old app build, may keep it.
 - **Not a screenshot-proof chat**: the partner can still photograph the screen or save a photo, and iOS screenshots are not blocked.
 

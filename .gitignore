@@ -48,3 +48,6 @@ app.*.map.json
 .fvm/
 # Demo recordings and narrated presentation
 /presentation/
+
+# Gradle build output
+/android/build/
