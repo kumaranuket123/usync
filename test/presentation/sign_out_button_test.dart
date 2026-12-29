@@ -6,6 +6,7 @@ void main() {
   Future<List<int>> pump(WidgetTester tester) async {
     final calls = <int>[];
     await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(splashFactory: NoSplash.splashFactory), // the ripple shader cannot load in tests
       home: Scaffold(body: SignOutButton(onConfirmed: () => calls.add(1))),
     ));
     return calls;

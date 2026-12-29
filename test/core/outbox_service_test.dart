@@ -141,12 +141,13 @@ void main() {
       retryEvery: const Duration(hours: 1),
       maxAttempts: 2,
     );
-    failing.register('bad', (_) async => throw StateError('rejected'));
+    final dropped = <String>[];
+    failing.register('bad', (_) async => throw StateError('rejected'), onDropped: (p) async => dropped.add(p['id'] as String));
     failing.register('note', (p) async => delivered.add(p['text'] as String));
     net.set([ConnectivityResult.none]);
     await Future<void>.delayed(Duration.zero);
     // Put both in the queue by hand, as if made offline.
-    await box.add({'type': 'bad', 'payload': <String, dynamic>{}, 'createdAt': '', 'attempts': 0});
+    await box.add({'type': 'bad', 'payload': {'id': 'm1'}, 'createdAt': '', 'attempts': 0});
     await box.add({'type': 'note', 'payload': {'text': 'ok'}, 'createdAt': '', 'attempts': 0});
 
     await failing.flush();
@@ -154,6 +155,7 @@ void main() {
     expect(failing.pending, 1);
     await failing.flush();     // second failure reaches maxAttempts
     expect(failing.pending, 0);
+    expect(dropped, ['m1'], reason: 'the owner is told, so the message does not stay "sending" for ever');
     failing.dispose();
   });
 
@@ -214,5 +216,18 @@ void main() {
     await drain(outbox);
     expect(delivered, ['b']);
     expect(outbox.pending, 0);
+  });
+
+  test('a change waiting for the couple key does not block the ones behind it', () async {
+    outbox.register('sealed', (_) async => throw const EncryptionNotReady());
+    outbox.register('note', (p) async => delivered.add(p['text'] as String));
+    net.set([ConnectivityResult.none]);
+    await Future<void>.delayed(Duration.zero);
+    await box.add({'type': 'sealed', 'payload': <String, dynamic>{}, 'createdAt': '', 'attempts': 0});
+    await box.add({'type': 'note', 'payload': {'text': 'later'}, 'createdAt': '', 'attempts': 0});
+    net.set([ConnectivityResult.wifi]);
+    await drain(outbox);
+    expect(delivered, ['later']);
+    expect(outbox.pending, 1);
   });
 }

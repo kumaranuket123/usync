@@ -25,11 +25,14 @@ import '../../data/repositories/auth_repository.dart';
 import '../../data/repositories/canvas_repository.dart';
 import '../../data/repositories/couple_repository.dart';
 import '../../data/repositories/memory_repository.dart';
+import '../../data/repositories/cycle_repository.dart';
 import '../../data/repositories/mood_repository.dart';
+import '../services/cycle_sync.dart';
 import '../../data/datasources/local/flutter_secure_key_store.dart';
 import '../../data/repositories/access_repository.dart';
 import '../../data/repositories/bucket_repository.dart';
 import '../../data/datasources/local/chat_local_source.dart';
+import '../../data/datasources/local/notification_local_source.dart';
 import '../../data/datasources/remote/chat_media_source.dart';
 import '../../data/repositories/chat_repository.dart';
 import '../../data/repositories/game_repository.dart';
@@ -46,11 +49,13 @@ import '../../domain/repositories/i_milestone_repository.dart';
 import '../services/outbox_service.dart';
 import '../services/reminder_service.dart';
 import '../services/app_lock_service.dart';
+import '../services/share_intake_service.dart';
 import '../../data/repositories/touch_repository.dart';
 import '../../domain/repositories/i_auth_repository.dart';
 import '../../domain/repositories/i_canvas_repository.dart';
 import '../../domain/repositories/i_couple_repository.dart';
 import '../../domain/repositories/i_memory_repository.dart';
+import '../../domain/repositories/i_cycle_repository.dart';
 import '../../domain/repositories/i_mood_repository.dart';
 import '../../domain/repositories/i_access_repository.dart';
 import '../../domain/repositories/i_bucket_repository.dart';
@@ -66,6 +71,7 @@ import '../../presentation/features/auth/bloc/auth_bloc.dart';
 import '../../presentation/features/canvas/bloc/canvas_bloc.dart';
 import '../../presentation/features/home/bloc/home_bloc.dart';
 import '../../presentation/features/memory/bloc/memory_bloc.dart';
+import '../../presentation/features/cycle/bloc/cycle_bloc.dart';
 import '../../presentation/features/mood/bloc/mood_bloc.dart';
 import '../../presentation/features/mood_insights/bloc/mood_insights_bloc.dart';
 import '../../presentation/features/long_distance/bloc/long_distance_bloc.dart';
@@ -127,6 +133,7 @@ Future<void> setupLocator() async {
   getIt.registerLazySingleton<EncryptionBackend>(() => SupabaseEncryptionBackend(client: getIt()));
 
   getIt.registerLazySingleton<AppLockService>(() => AppLockService(prefs: getIt()));
+  getIt.registerLazySingleton<ShareIntakeService>(ShareIntakeService.new);
   getIt.registerLazySingleton<ReminderService>(() => ReminderService(scheduler: PluginReminderScheduler()));
 
   // ── Offline support ───────────────────────────────────────────
@@ -136,6 +143,7 @@ Future<void> setupLocator() async {
   // Keystore / Keychain. The old unencrypted boxes are copied over once and deleted.
   final (sessionBox, outboxBox, chatLocal) = await _openLocalBoxes();
   getIt.registerSingleton<ChatLocalSource>(chatLocal);
+  getIt.registerSingleton<NotificationLocalSource>(await _openNotificationSource());
   getIt.registerSingleton<SessionCache>(SessionCache(box: sessionBox));
   getIt.registerSingleton<IdentityCache>(IdentityCache());
   getIt.registerSingleton<OutboxService>(OutboxService(box: outboxBox));
@@ -153,7 +161,10 @@ Future<void> setupLocator() async {
       storage: getIt(),
       wipeKeys: (userId) => getIt<KeyServiceFor>()(userId).clearAll(),
       cancelReminders: () => getIt<ReminderService>().cancelAll(),
-      clearChat: () => getIt<IChatRepository>().reset(),
+      clearChat: () async {
+        await getIt<IChatRepository>().reset();
+        await getIt<INotificationRepository>().reset();
+      },
     ),
   );
   getIt.registerLazySingleton<ICoupleRepository>(
@@ -166,7 +177,10 @@ Future<void> setupLocator() async {
       identity: getIt(),
       cipher: getIt(),
       cancelReminders: () => getIt<ReminderService>().cancelAll(),
-      clearChat: () => getIt<IChatRepository>().reset(),
+      clearChat: () async {
+        await getIt<IChatRepository>().reset();
+        await getIt<INotificationRepository>().reset();
+      },
     ),
   );
   getIt.registerLazySingleton<IMoodRepository>(
@@ -176,6 +190,23 @@ Future<void> setupLocator() async {
       outbox: getIt(),
       sessionCache: getIt(),
       cipher: getIt(),
+    ),
+  );
+  getIt.registerLazySingleton<ICycleRepository>(
+    () => CycleRepository(
+      client: getIt(),
+      notifications: getIt(),
+      outbox: getIt(),
+      sessionCache: getIt(),
+      cipher: getIt(),
+    ),
+  );
+  getIt.registerLazySingleton<CycleSync>(
+    () => CycleSync(
+      auth: getIt(),
+      couples: getIt(),
+      cycle: getIt(),
+      reminders: getIt(),
     ),
   );
   getIt.registerLazySingleton<IAccessRepository>(
@@ -253,7 +284,7 @@ Future<void> setupLocator() async {
     ),
   );
   getIt.registerLazySingleton<INotificationRepository>(
-    () => NotificationRepository(client: getIt(), cipher: getIt()),
+    () => NotificationRepository(client: getIt(), cipher: getIt(), localSource: getIt()),
   );
 
   // ── BLoCs (factory — new instance per registration request) ───
@@ -325,6 +356,9 @@ Future<void> setupLocator() async {
   getIt.registerFactory<SecurityBloc>(
     () => SecurityBloc(encryptionRepository: getIt()),
   );
+  getIt.registerFactory<CycleBloc>(
+    () => CycleBloc(cycleRepository: getIt(), coupleRepository: getIt()),
+  );
   getIt.registerFactory<MoodBloc>(
     () => MoodBloc(moodRepository: getIt()),
   );
@@ -349,6 +383,19 @@ Future<void> setupLocator() async {
       coupleRepository: getIt(),
     ),
   );
+}
+
+/// The notification list lives on the phone, encrypted with the same local key.
+Future<NotificationLocalSource> _openNotificationSource() async {
+  try {
+    final cipher = HiveAesCipher(await getIt<DeviceKey>().bytes());
+    return NotificationLocalSource(box: await openProtectedBox('notifications_enc', cipher));
+  } catch (e) {
+    debugPrint('Local key unavailable (${e.runtimeType}); notifications kept in volatile storage');
+    await Hive.deleteBoxFromDisk('notifications_tmp');
+    final cipher = HiveAesCipher(CryptoService().randomBytes(CryptoService.keyLength));
+    return NotificationLocalSource(box: await Hive.openBox<dynamic>('notifications_tmp', encryptionCipher: cipher));
+  }
 }
 
 Future<(Box<dynamic>, Box<dynamic>, ChatLocalSource)> _openLocalBoxes() async {

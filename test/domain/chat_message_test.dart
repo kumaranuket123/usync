@@ -39,4 +39,19 @@ void main() {
     }
     expect(ChatKind.fromKey('hologram'), ChatKind.text);
   });
+
+  test('a photo or voice note can be saved unless it has a vanish timer under an hour', () {
+    ChatMessage m(ChatKind kind, int ttl, {bool locked = false}) => ChatMessage(
+          id: '1', coupleId: 'c', senderId: 'a', kind: kind, createdAt: DateTime(2026, 1, 1), ttlSeconds: ttl, locked: locked);
+    expect(m(ChatKind.image, 0).canSave, isTrue);
+    expect(m(ChatKind.voice, 0).canSave, isTrue);
+    expect(m(ChatKind.image, 3600).canSave, isTrue);
+    expect(m(ChatKind.voice, 86400).canSave, isTrue);
+    for (final short in [10, 60, 300]) {
+      expect(m(ChatKind.image, short).canSave, isFalse, reason: '$short s');
+      expect(m(ChatKind.voice, short).canSave, isFalse, reason: '$short s');
+    }
+    expect(m(ChatKind.text, 0).canSave, isFalse);
+    expect(m(ChatKind.image, 0, locked: true).canSave, isFalse);
+  });
 }

@@ -14,6 +14,8 @@ import 'app.dart';
 import 'core/constants/supabase_config.dart';
 import 'core/di/injection.dart';
 import 'core/services/app_lock_service.dart';
+import 'core/services/background_supabase.dart';
+import 'core/services/share_intake_service.dart';
 import 'data/datasources/local/local_memory_images.dart';
 import 'core/utils/api_call_logger.dart';
 import 'core/services/outbox_service.dart';
@@ -21,6 +23,7 @@ import 'domain/repositories/i_canvas_repository.dart';
 import 'domain/repositories/i_chat_repository.dart';
 import 'domain/repositories/i_memory_repository.dart';
 import 'domain/repositories/i_milestone_repository.dart';
+import 'domain/repositories/i_cycle_repository.dart';
 import 'domain/repositories/i_mood_repository.dart';
 import 'core/services/home_widget_service.dart';
 import 'core/services/reminder_service.dart';
@@ -36,17 +39,24 @@ void main() async {
   await Supabase.initialize(
     url:            SupabaseConfig.url,
     publishableKey: SupabaseConfig.publishableKey,
-    // Debug builds count every request (see ApiCallLogger); release builds are unchanged.
-    httpClient:     kDebugMode ? ApiCallLogger() : null,
+    // Refreshes always use the newest saved refresh token, so the push background isolates
+    // and the app never fight over the one session (see SessionRefreshGuard).
+    httpClient:     SessionRefreshGuard(
+      sessionKey: sessionKeyFor(SupabaseConfig.url),
+      // Debug builds count every request (see ApiCallLogger); release builds are unchanged.
+      inner:      kDebugMode ? ApiCallLogger() : null,
+    ),
   );
 
   await Hive.initFlutter();
   await setupLocator();
   getIt<AppLockService>().init();
+  getIt<ShareIntakeService>().init().ignore(); // what another app shared to Usync waits here until the chat takes it
 
   // Repositories that send queued changes must exist before the outbox starts
   // flushing, because each registers its handler when it is created.
   getIt<IMoodRepository>();
+  getIt<ICycleRepository>();
   getIt<IMemoryRepository>();
   getIt<IChatRepository>();
   getIt<ICanvasRepository>();

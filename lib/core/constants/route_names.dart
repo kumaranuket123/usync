@@ -27,6 +27,7 @@ abstract final class RouteNames {
   static const String quiz         = '/games/quiz';
   static const String cards        = '/games/cards';
   static const String chat         = '/chat';
+  static const String cycle        = '/cycle';
   static const String slap         = '/games/slap';
   static const String penFight     = '/games/pen-fight';
   static const String bucketList   = '/bucket-list';

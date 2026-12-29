@@ -45,7 +45,7 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'This permanently deletes your account and everything you shared with your partner: moods, memories, timeline, canvas, bucket list and question answers. If you are paired, your partner is disconnected. This cannot be undone.',
+              'This permanently deletes your account and everything you shared with your partner: moods, memories, timeline, canvas, bucket list, question answers and any cycle entries. If you are paired, your partner is disconnected. This cannot be undone.',
               style: AppTextStyles.bodyMuted,
             ),
             const SizedBox(height: 16),

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'background_supabase.dart';
 
 import '../../data/datasources/local/flutter_secure_key_store.dart';
 import '../../data/datasources/local/prefs_source.dart';
@@ -9,7 +10,6 @@ import '../../data/repositories/location_repository.dart';
 import '../../data/repositories/notification_repository.dart';
 import '../../domain/repositories/i_auth_repository.dart';
 import '../../domain/repositories/i_location_repository.dart';
-import '../constants/supabase_config.dart';
 import '../crypto/content_cipher.dart';
 import '../crypto/key_service.dart';
 
@@ -57,12 +57,7 @@ class LocationSyncService with WidgetsBindingObserver {
   /// nothing unless the user opted in to background location.
   static Future<void> answerLocateRequest() async {
     try {
-      try {
-        Supabase.instance.client;
-      } catch (_) {
-        await Supabase.initialize(url: SupabaseConfig.url, publishableKey: SupabaseConfig.publishableKey);
-      }
-      final client = Supabase.instance.client;
+      final client = await backgroundSupabase();
       final uid = client.auth.currentUser?.id;
       if (uid == null) return;
 

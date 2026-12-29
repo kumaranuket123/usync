@@ -66,4 +66,14 @@ void main() {
     expect(couple.partnerIdFor('a'), 'b');
     expect(couple.partnerIdFor('b'), 'a');
   });
+
+  test('who tracks the cycle, and whether the partner may log, default to nobody and no', () {
+    final plain = CoupleModel.fromRow(row());
+    expect(plain.cycleTrackerId, isNull);
+    expect(plain.cyclePartnerCanLog, isFalse);
+
+    final tracked = CoupleModel.fromRow({...row(), 'cycle_tracker_id': 'a', 'cycle_partner_can_log': true});
+    expect(tracked.cycleTrackerId, 'a');
+    expect(tracked.cyclePartnerCanLog, isTrue);
+  });
 }

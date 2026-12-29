@@ -9,6 +9,11 @@ class _Coded implements Exception {
   final String code;
 }
 
+class _Status implements Exception {
+  _Status(this.statusCode);
+  final String statusCode; // as on a StorageException
+}
+
 class ClientException implements Exception {
   @override
   String toString() => 'ClientException: x';
@@ -25,6 +30,16 @@ void main() {
   test('a gateway or server outage (5xx) is a network error', () {
     expect(isNetworkError(_Coded('502')), isTrue);
     expect(isNetworkError(_Coded('503')), isTrue);
+  });
+
+  test('storage statusCode, PostgREST overload codes and 408 are retried', () {
+    expect(isNetworkError(_Status('503')), isTrue);
+    expect(isNetworkError(_Status('504')), isTrue);
+    expect(isNetworkError(_Coded('PGRST002')), isTrue);
+    expect(isNetworkError(_Coded('PGRST003')), isTrue);
+    expect(isNetworkError(_Coded('PGRST301')), isTrue);
+    expect(isNetworkError(_Coded('408')), isTrue);
+    expect(isNetworkError(_Status('400')), isFalse);
   });
 
   test('rejections are not network errors', () {

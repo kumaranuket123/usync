@@ -6,13 +6,12 @@ import 'package:flutter/widgets.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'background_supabase.dart';
 
 import '../../data/datasources/local/flutter_secure_key_store.dart';
 import '../../data/models/canvas_stroke_codec.dart';
 import '../../domain/entities/canvas_stroke.dart';
 import '../../presentation/shared/painters/canvas_stroke_painter.dart';
-import '../constants/supabase_config.dart';
 import '../crypto/content_cipher.dart';
 import '../crypto/key_service.dart';
 
@@ -51,13 +50,7 @@ class HomeWidgetService with WidgetsBindingObserver {
   /// background isolate, where GetIt is not set up, so it builds what it needs.
   static Future<void> syncFromServer() async {
     try {
-      try {
-        // `instance` alone never throws; its late `client` does when this isolate has not initialized it.
-        Supabase.instance.client;
-      } catch (_) {
-        await Supabase.initialize(url: SupabaseConfig.url, publishableKey: SupabaseConfig.publishableKey);
-      }
-      final client = Supabase.instance.client;
+      final client = await backgroundSupabase();
       final uid = client.auth.currentUser?.id;
       if (uid == null) return;
 

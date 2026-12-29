@@ -1,42 +1,77 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:gal/gal.dart';
 import 'package:get_it/get_it.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../../../core/services/chat_sound.dart';
 import '../../../../core/services/secure_screen.dart';
+import '../../../../core/services/share_intake_service.dart';
 import '../../../../core/services/voice_recorder.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/utils/app_snack_bar.dart';
+import '../../../../core/utils/chat_content.dart';
 import '../../../../core/utils/haptic_util.dart';
 import '../../../../domain/entities/chat_message.dart';
+import '../../../../domain/repositories/i_chat_repository.dart';
+import '../../../shared/widgets/linked_text.dart';
 import '../../../shared/widgets/loading_dots.dart';
 import '../../../shared/widgets/neon_back_button.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../bloc/chat_bloc.dart';
+import '../bloc/incoming_message.dart';
 
 class ChatScreen extends StatelessWidget {
-  const ChatScreen({super.key});
+  const ChatScreen({super.key, this.share});
+
+  /// Text to send as the first message when the chat opens (a conversation card shared from the games).
+  final String? share;
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.read<AuthBloc>().state;
-    final user = auth is Authenticated ? auth.user : null;
+    // After a tap on a notification from a killed app the user may not be signed in yet: wait for it. Opening
+    // the chat with no user would read an empty history.
+    final auth = context.watch<AuthBloc>().state;
+    if (auth is! Authenticated) {
+      return const Scaffold(backgroundColor: AppColors.bg1, body: Center(child: LoadingDots()));
+    }
+    final user = auth.user;
     return BlocProvider(
-      create: (_) => GetIt.I<ChatBloc>()..add(ChatOpened(coupleId: user?.coupleId ?? '', userId: user?.id ?? '')),
+      key: ValueKey('${user.id}:${user.coupleId}'),
+      create: (_) {
+        final bloc = GetIt.I<ChatBloc>()..add(ChatOpened(coupleId: user.coupleId ?? '', userId: user.id));
+        final text = share;
+        if (text != null) bloc.add(ChatTextSent(text));
+        return bloc;
+      },
       child: BlocListener<ChatBloc, ChatState>(
         listenWhen: (_, b) => b.notice != null,
         listener: (context, state) => ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: Text(state.notice!))),
-        child: const _Body(),
+        // A soft chime when the partner's message arrives while the chat is open and the app is in front
+        // (in the background the push notification does it).
+        child: BlocListener<ChatBloc, ChatState>(
+          listenWhen: (a, b) =>
+              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && partnerMessageArrived(a, b),
+          listener: (_, __) => _sentSound.playReceived(),
+          child: const _Body(),
+        ),
       ),
     );
   }
 }
+
+/// The pop when you send and the chime when a message arrives (like WhatsApp); one set of players for the whole chat.
+final _sentSound = ChatSound();
 
 class _Body extends StatefulWidget {
   const _Body();
@@ -131,7 +166,13 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Private chat', style: AppTextStyles.h2.copyWith(fontSize: 22)),
-                        Text('🔒 Encrypted', style: AppTextStyles.label),
+                        BlocSelector<ChatBloc, ChatState, bool>(
+                          selector: (s) => s.partnerTyping,
+                          builder: (_, typing) => Text(
+                            typing ? 'typing…' : '🔒 Encrypted',
+                            style: typing ? AppTextStyles.label.copyWith(color: AppColors.online, fontWeight: FontWeight.w600) : AppTextStyles.label,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -283,6 +324,48 @@ class _TimerNoticeLine extends StatelessWidget {
       );
 }
 
+/// A photo goes to the gallery (album "Usync"); a voice note goes to the share sheet, so the person picks
+/// Files, Drive and so on. The readable copy is removed again afterwards. Only for [ChatMessage.canSave].
+Future<void> saveChatMedia(BuildContext context, ChatMessage message, Future<Uint8List?> Function() load) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final image = message.kind == ChatKind.image;
+  String? path;
+  try {
+    final bytes = await load();
+    if (bytes == null) {
+      messenger.showSnackBar(appSnackBar(content: Text(image ? 'This photo is not available' : 'This voice note is not available')));
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    path = '${dir.path}/usync_${const Uuid().v4()}.${image ? (isGif(bytes) ? 'gif' : 'jpg') : 'm4a'}';
+    await File(path).writeAsBytes(bytes, flush: true);
+    if (image) {
+      await Gal.putImage(path, album: 'Usync');
+      messenger.showSnackBar(appSnackBar(content: const Text('Saved to your gallery')));
+    } else {
+      await Share.shareXFiles([XFile(path, mimeType: 'audio/mp4')]);
+    }
+  } on GalException catch (e) {
+    messenger.showSnackBar(appSnackBar(
+      content: Text(e.type == GalExceptionType.accessDenied ? 'Allow photo access to save images' : 'Could not save this photo'),
+    ));
+  } catch (_) {
+    messenger.showSnackBar(appSnackBar(content: Text(image ? 'Could not save this photo' : 'Could not save this voice note')));
+  } finally {
+    final copy = path;
+    if (copy != null) {
+      // The app that received a shared file may still be reading it: remove the copy a little later.
+      Future<void>.delayed(Duration(minutes: image ? 0 : 2), () async {
+        try {
+          await File(copy).delete();
+        } catch (_) {}
+      });
+    }
+  }
+}
+
+enum _MessageAction { save, deleteForMe, deleteForEveryone }
+
 class _Bubble extends StatelessWidget {
   const _Bubble({super.key, required this.message, required this.state, this.highlighted = false});
   final ChatMessage message;
@@ -365,7 +448,7 @@ class _Bubble extends StatelessWidget {
     HapticUtil.medium();
     final bloc = context.read<ChatBloc>();
     final mine = message.isMine(state.userId);
-    final choice = await showModalBottomSheet<bool>(
+    final choice = await showModalBottomSheet<_MessageAction>(
       context: context,
       backgroundColor: AppColors.bg2,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
@@ -376,11 +459,21 @@ class _Bubble extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (message.canSave)
+                ListTile(
+                  leading: const Icon(Icons.download_outlined, color: AppColors.textPrimary),
+                  title: Text(message.kind == ChatKind.image ? 'Save to gallery' : 'Save voice note', style: AppTextStyles.body),
+                  subtitle: Text(
+                    message.kind == ChatKind.image ? 'A copy on this phone, outside the chat' : 'Choose where to keep it',
+                    style: AppTextStyles.bodyMuted,
+                  ),
+                  onTap: () => Navigator.of(sheet).pop(_MessageAction.save),
+                ),
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: AppColors.textPrimary),
                 title: Text('Delete for me', style: AppTextStyles.body),
                 subtitle: Text('Only removed from this phone', style: AppTextStyles.bodyMuted),
-                onTap: () => Navigator.of(sheet).pop(false),
+                onTap: () => Navigator.of(sheet).pop(_MessageAction.deleteForMe),
               ),
               // Only what you wrote yourself can be taken back from your partner's phone.
               if (mine)
@@ -388,7 +481,7 @@ class _Bubble extends StatelessWidget {
                   leading: const Icon(Icons.delete_forever_outlined, color: AppColors.error),
                   title: const Text('Delete for everyone', style: TextStyle(color: AppColors.error)),
                   subtitle: Text('Removed from both phones', style: AppTextStyles.bodyMuted),
-                  onTap: () => Navigator.of(sheet).pop(true),
+                  onTap: () => Navigator.of(sheet).pop(_MessageAction.deleteForEveryone),
                 ),
               ListTile(
                 leading: const Icon(Icons.close, color: AppColors.textMuted),
@@ -400,15 +493,21 @@ class _Bubble extends StatelessWidget {
         ),
       ),
     );
-    if (choice != null) bloc.add(ChatMessageDeleted(message.id, forEveryone: choice));
+    if (choice == _MessageAction.save) {
+      if (context.mounted) await _saveMedia(context);
+    } else if (choice != null) {
+      bloc.add(ChatMessageDeleted(message.id, forEveryone: choice == _MessageAction.deleteForEveryone));
+    }
   }
+
+  Future<void> _saveMedia(BuildContext context) => saveChatMedia(context, message, () => GetIt.I<IChatRepository>().loadMedia(message));
 
   Widget _content(BuildContext context) {
     if (message.locked) {
       return Text('🔒 Locked until your key arrives', style: AppTextStyles.bodyMuted);
     }
     return switch (message.kind) {
-      ChatKind.text  => Text(message.text ?? '', style: AppTextStyles.body),
+      ChatKind.text  => LinkedText(message.text ?? '', style: AppTextStyles.body),
       ChatKind.image => _ImageContent(message: message, mine: message.isMine(state.userId)),
       ChatKind.voice => _VoiceContent(message: message, mine: message.isMine(state.userId)),
     };
@@ -432,8 +531,16 @@ class _SwipeToReplyState extends State<_SwipeToReply> with SingleTickerProviderS
   double _dx = 0;
   double _from = 0;
   bool _armed = false;
-  late final AnimationController _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 180))
-    ..addListener(() => setState(() => _dx = _from * (1 - Curves.easeOut.transform(_back.value))));
+  // Created in initState, not lazily: a message that was never swiped would otherwise create the controller
+  // inside dispose(), where looking up the ticker mode of a deactivated element is an error.
+  late final AnimationController _back;
+
+  @override
+  void initState() {
+    super.initState();
+    _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 180))
+      ..addListener(() => setState(() => _dx = _from * (1 - Curves.easeOut.transform(_back.value))));
+  }
 
   @override
   void dispose() {
@@ -657,7 +764,10 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
     final total = widget.photos.length;
     return Dialog.fullscreen(
       backgroundColor: Colors.black,
-      child: Stack(
+      // A Scaffold of its own, so the "Saved" message shows above the photo and not behind this dialog.
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
         children: [
           PageView.builder(
             controller: _pages,
@@ -682,19 +792,33 @@ class _PhotoGalleryState extends State<_PhotoGallery> {
             ),
           ),
           Positioned(top: 16, left: 16, child: SafeArea(child: NeonBackButton(onTap: () => Navigator.of(context).pop()))),
-          if (total > 1)
-            Positioned(
-              top: 24,
-              right: 20,
-              child: SafeArea(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
-                  child: Text('${_index + 1} / $total', style: const TextStyle(color: Colors.white, fontSize: 13)),
-                ),
+          Positioned(
+            top: 16,
+            right: 16,
+            child: SafeArea(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (total > 1)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
+                      child: Text('${_index + 1} / $total', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                    ),
+                  // Not for a photo sent with a short vanish timer (see ChatMessage.canSave).
+                  if (widget.photos[_index].canSave)
+                    IconButton(
+                      tooltip: 'Save to gallery',
+                      icon: const Icon(Icons.download_outlined, color: Colors.white),
+                      style: IconButton.styleFrom(backgroundColor: Colors.black.withValues(alpha: 0.5)),
+                      onPressed: () => saveChatMedia(context, widget.photos[_index], () => _bytes(widget.photos[_index])),
+                    ),
+                ],
               ),
             ),
+          ),
         ],
+      ),
       ),
     );
   }
@@ -813,6 +937,9 @@ class _VoiceContentState extends State<_VoiceContent> {
   }
 }
 
+/// What the attach button can add to a message.
+enum _Attach { camera, gallery, gif }
+
 class _InputBar extends StatefulWidget {
   const _InputBar();
 
@@ -829,15 +956,29 @@ class _InputBarState extends State<_InputBar> {
   Duration _elapsed   = Duration.zero;
   bool     _recording = false;
   bool     _cancelling = false;
+  /// Photos picked but not sent yet: shown above the field, and sent together with the send button.
+  static const _maxStaged = 10;
+  final _staged = <Uint8List>[];
+  StreamSubscription<void>? _shareSub;
 
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => setState(() {}));
+    // What another app shared to Usync is staged here (photos and GIFs above the field, a link in the field).
+    if (GetIt.I.isRegistered<ShareIntakeService>()) {
+      _shareSub = GetIt.I<ShareIntakeService>().arrived.listen((_) => _takeShared());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _takeShared());
+    }
+    _text.addListener(() {
+      setState(() {});
+      // Tells the partner only that you are typing (the bloc spaces the signals out), never what.
+      context.read<ChatBloc>().add(ChatTypingChanged(typing: _text.text.trim().isNotEmpty));
+    });
   }
 
   @override
   void dispose() {
+    _shareSub?.cancel();
     _ticker?.cancel();
     _recorder.dispose();
     _text.dispose();
@@ -847,14 +988,21 @@ class _InputBarState extends State<_InputBar> {
 
   void _sendText() {
     final t = _text.text.trim();
-    if (t.isEmpty) return;
-    context.read<ChatBloc>().add(ChatTextSent(t));
+    if (t.isEmpty && _staged.isEmpty) return;
+    final bloc = context.read<ChatBloc>();
+    if (_staged.isEmpty) {
+      bloc.add(ChatTextSent(t));
+    } else {
+      bloc.add(ChatBatchSent(images: List.of(_staged), text: t));
+    }
+    _sentSound.playSent();
     _text.clear();
+    setState(_staged.clear);
     HapticUtil.light();
   }
 
   Future<void> _pickImage() async {
-    final source = await showModalBottomSheet<ImageSource>(
+    final source = await showModalBottomSheet<_Attach>(
       context: context,
       backgroundColor: AppColors.bg2,
       builder: (_) => SafeArea(
@@ -864,27 +1012,161 @@ class _InputBarState extends State<_InputBar> {
             ListTile(
               leading: const Icon(Icons.photo_camera_outlined, color: AppColors.textPrimary),
               title: Text('Take a photo', style: AppTextStyles.body),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
+              onTap: () => Navigator.pop(context, _Attach.camera),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined, color: AppColors.textPrimary),
               title: Text('Choose from gallery', style: AppTextStyles.body),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
+              onTap: () => Navigator.pop(context, _Attach.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.gif_box_outlined, color: AppColors.textPrimary),
+              title: Text('Send a GIF', style: AppTextStyles.body),
+              onTap: () => Navigator.pop(context, _Attach.gif),
             ),
           ],
         ),
       ),
     );
     if (source == null || !mounted) return;
+    if (source == _Attach.gif) return _pickGif();
     try {
       // Shrunk before sending: a phone photo is many megabytes, and this keeps it quick to seal and send.
-      final file = await ImagePicker().pickImage(source: source, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
+      final room = _maxStaged - _staged.length;
+      final files = source == _Attach.camera || room < 2
+          ? [await ImagePicker().pickImage(source: source == _Attach.camera ? ImageSource.camera : ImageSource.gallery, maxWidth: 1600, maxHeight: 1600, imageQuality: 80)]
+          : await ImagePicker().pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 80, limit: room);
+      final picked = <Uint8List>[];
+      for (final file in files) {
+        if (file != null) picked.add(await file.readAsBytes());
+      }
+      if (picked.isEmpty || !mounted) return;
+      // Not sent yet: they wait above the field, where each can be removed or a message added.
+      setState(() => _staged.addAll(picked.take(room)));
+      if (picked.length > room) {
+        ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('You can send up to $_maxStaged photos at a time')));
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the photo')));
+    }
+  }
+
+  /// Stages what another app shared: text goes in the field (after what is already typed), photos and GIFs
+  /// wait above it like picked ones, and audio asks first and is then sent as a voice note. Nothing is sent
+  /// without a tap.
+  Future<void> _takeShared() async {
+    if (!mounted || !GetIt.I.isRegistered<ShareIntakeService>()) return;
+    final content = GetIt.I<ShareIntakeService>().take();
+    if (content == null) return;
+    var skipped = content.skipped;
+
+    final text = content.text;
+    if (text != null && text.isNotEmpty) {
+      final typed = _text.text.trimRight();
+      final joined = typed.isEmpty ? text : '$typed\n$text';
+      _text.value = TextEditingValue(text: joined, selection: TextSelection.collapsed(offset: joined.length));
+      _focus.requestFocus();
+    }
+
+    for (final file in content.files) {
+      if (!mounted) {
+        await file.discard();
+        continue;
+      }
+      if (file.isAudio) {
+        await _confirmSharedAudio(file);
+        continue;
+      }
+      final bytes = await file.takeBytes();
+      if (bytes == null || (isGif(bytes) && bytes.length > maxGifBytes) || _staged.length >= _maxStaged) {
+        skipped++;
+        continue;
+      }
+      if (!mounted) return;
+      setState(() => _staged.add(bytes));
+    }
+
+    if (skipped > 0 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(appSnackBar(
+        content: Text(skipped == 1 ? 'One shared item could not be added' : '$skipped shared items could not be added'),
+      ));
+    }
+  }
+
+  static const _maxSharedAudio = Duration(minutes: 5);
+
+  /// Asks before sending an audio file another app shared, then sends it as a voice note. A file that cannot
+  /// be used (not readable, no length, longer than five minutes) is dropped with a message.
+  Future<void> _confirmSharedAudio(SharedFile file) async {
+    final length = await _audioLength(file.path);
+    if (length == null || length <= Duration.zero || length > _maxSharedAudio) {
+      await file.discard();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(appSnackBar(
+          content: Text(length != null && length > _maxSharedAudio ? 'Audio longer than 5 minutes cannot be sent' : 'Could not use this audio file'),
+        ));
+      }
+      return;
+    }
+    if (!mounted) {
+      await file.discard();
+      return;
+    }
+    final seconds = length.inSeconds;
+    final label = '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: AppColors.bg2,
+        title: Text('Send this audio?', style: AppTextStyles.h4),
+        content: Text('${file.name ?? 'Audio file'} · $label\nIt is sent as a voice note.', style: AppTextStyles.bodyMuted),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel', style: TextStyle(color: AppColors.textMuted))),
+          TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Send')),
+        ],
+      ),
+    );
+    final bytes = send == true ? await file.takeBytes() : null;
+    if (send != true) await file.discard();
+    if (bytes != null && mounted) {
+      context.read<ChatBloc>().add(ChatVoiceSent(bytes: bytes, durationMs: length.inMilliseconds));
+      _sentSound.playSent();
+    }
+  }
+
+  /// How long the audio file at [path] plays, or null if it cannot be read.
+  Future<Duration?> _audioLength(String path) async {
+    final player = AudioPlayer();
+    try {
+      await player.setSource(DeviceFileSource(path)).timeout(const Duration(seconds: 5));
+      return await player.getDuration().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      return null;
+    } finally {
+      await player.dispose();
+    }
+  }
+
+  /// A GIF is sent exactly as it is: shrinking it like a photo would turn it into a still picture.
+  Future<void> _pickGif() async {
+    try {
+      final file = await ImagePicker().pickImage(source: ImageSource.gallery);
       if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
       if (!mounted) return;
-      context.read<ChatBloc>().add(ChatImageSent(bytes));
+      final messenger = ScaffoldMessenger.of(context);
+      if (!isGif(bytes)) {
+        messenger.showSnackBar(appSnackBar(content: const Text('That is not a GIF. Pick a GIF file, or use "Choose from gallery" for a photo.')));
+        return;
+      }
+      if (bytes.length > maxGifBytes) {
+        messenger.showSnackBar(appSnackBar(content: Text('This GIF is too big. The limit is ${maxGifBytes ~/ (1024 * 1024)} MB.')));
+        return;
+      }
+      if (_staged.length >= _maxStaged) return;
+      setState(() => _staged.add(bytes));
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the photo')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Could not open the GIF')));
     }
   }
 
@@ -921,11 +1203,12 @@ class _InputBarState extends State<_InputBar> {
     // A tap that was too short to be a message.
     if (note.durationMs < 800) return;
     context.read<ChatBloc>().add(ChatVoiceSent(bytes: note.bytes, durationMs: note.durationMs));
+    _sentSound.playSent();
   }
 
   @override
   Widget build(BuildContext context) {
-    final hasText = _text.text.trim().isNotEmpty;
+    final hasText = _text.text.trim().isNotEmpty || _staged.isNotEmpty;
     return BlocListener<ChatBloc, ChatState>(
       // Starting a reply puts the cursor in the field.
       listenWhen: (a, b) => a.replyingTo?.id != b.replyingTo?.id && b.replyingTo != null,
@@ -951,12 +1234,17 @@ class _InputBarState extends State<_InputBar> {
               );
             },
           ),
+          if (_staged.isNotEmpty && !_recording)
+            _StagedPhotos(
+              photos: _staged,
+              onRemove: (i) => setState(() => _staged.removeAt(i)),
+            ),
           Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!_recording)
             IconButton(
-              onPressed: _pickImage,
+              onPressed: _staged.length >= _maxStaged ? null : _pickImage,
               icon: const Icon(Icons.add_photo_alternate_outlined, color: AppColors.textMuted),
             ),
           Expanded(
@@ -980,7 +1268,7 @@ class _InputBarState extends State<_InputBar> {
                     textCapitalization: TextCapitalization.sentences,
                     style: AppTextStyles.body,
                     decoration: InputDecoration(
-                      hintText: 'Message',
+                      hintText: _staged.isEmpty ? 'Message' : 'Add a message (optional)',
                       counterText: '',
                       filled: true,
                       fillColor: AppColors.glass,
@@ -1017,6 +1305,43 @@ class _InputBarState extends State<_InputBar> {
       ),
     );
   }
+}
+
+/// The photos picked for sending, in a row above the text field: each has a ✕ to take it out again.
+class _StagedPhotos extends StatelessWidget {
+  const _StagedPhotos({required this.photos, required this.onRemove});
+  final List<Uint8List> photos;
+  final ValueChanged<int> onRemove;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: photos.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) => Stack(
+              clipBehavior: Clip.none,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.memory(photos[i], width: 68, height: 68, fit: BoxFit.cover, cacheWidth: 204, gaplessPlayback: true),
+                ),
+                Positioned(
+                  top: -6,
+                  right: -6,
+                  child: GestureDetector(
+                    onTap: () => onRemove(i),
+                    child: const CircleAvatar(radius: 11, backgroundColor: Colors.black87, child: Icon(Icons.close, size: 14, color: Colors.white)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 }
 
 /// Header menu: clear the whole chat.

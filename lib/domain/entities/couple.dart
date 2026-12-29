@@ -28,6 +28,8 @@ class Couple extends Equatable {
     this.totalMoments  = 0,
     this.relationshipMode = RelationshipMode.together,
     this.nextMeetOn,
+    this.cycleTrackerId,
+    this.cyclePartnerCanLog = false,
     this.disconnectRequestedBy,
     this.disconnectedAt,
   });
@@ -41,6 +43,10 @@ class Couple extends Equatable {
   final RelationshipMode relationshipMode;
   /// The couple's next planned meeting, as a calendar date (time of day is unused); null when not set.
   final DateTime? nextMeetOn;
+  /// uid of the partner who logs the cycle; null when nobody tracks yet.
+  final String?  cycleTrackerId;
+  /// The tracker allows their partner to add cycle entries for them.
+  final bool     cyclePartnerCanLog;
   /// uid of the partner who asked to disconnect; null when no request is pending.
   final String?  disconnectRequestedBy;
   final DateTime? disconnectedAt;
@@ -53,5 +59,5 @@ class Couple extends Equatable {
       userId == userAId ? userBId : userAId;
 
   @override
-  List<Object?> get props => [id, userAId, userBId, pairedAt, streakDays, totalMoments, relationshipMode, nextMeetOn, disconnectRequestedBy, disconnectedAt];
+  List<Object?> get props => [id, userAId, userBId, pairedAt, streakDays, totalMoments, relationshipMode, nextMeetOn, cycleTrackerId, cyclePartnerCanLog, disconnectRequestedBy, disconnectedAt];
 }

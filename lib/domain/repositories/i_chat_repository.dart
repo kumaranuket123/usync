@@ -10,6 +10,10 @@ abstract interface class IChatRepository {
   /// as the app is open.
   Future<void> startInbox({required String coupleId, required String userId});
 
+  /// The phone is back (app resumed, couple key arrived): restart a collecting stream that ended and try
+  /// again the messages that could not be opened before.
+  Future<void> recheckInbox();
+
   /// Sign-out, or the couple ended: stops collecting and wipes the history kept on this phone.
   Future<void> reset();
 
@@ -55,6 +59,13 @@ abstract interface class IChatRepository {
   /// Tells the partner this user is looking at the chat (so a message needs no push), and takes it back.
   Future<void> enterChat({required String coupleId, required String userId});
   Future<void> leaveChat({required String coupleId, required String userId});
+
+  /// Tells the partner this user is typing (or stopped). Only that fact is sent, never what is typed, and
+  /// nothing is stored. A failure is harmless: the partner just does not see "typing…".
+  Future<void> setTyping({required String coupleId, required String userId, required bool typing});
+
+  /// Whether the partner is typing right now (true while their signals keep coming).
+  Stream<bool> watchPartnerTyping({required String coupleId, required String userId});
 
   /// Deletes [id] from this phone only.
   Future<void> deleteForMe(String id);

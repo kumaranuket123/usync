@@ -40,7 +40,7 @@ void main() {
 
     for (final feature in [
       'Pairing', 'Touch sync', 'Moods', 'Mood insights', 'Question of the day', 'Couple games', 'Activity', 'Shared canvas', 'Memories', 'Timeline',
-      'Bucket list', 'Streaks', 'Relationship type', 'Long-distance card', 'Location', 'Notifications',
+      'Bucket list', 'Streaks', 'Cycle', 'Relationship type', 'Long-distance card', 'Location', 'Notifications',
       'Home-screen widget', 'Works offline', 'Themes', 'App lock', 'Only the two of you', 'You are in control',
     ]) {
       expect(find.text(feature), findsOneWidget, reason: feature);

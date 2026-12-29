@@ -13,6 +13,8 @@ import '../../../shared/widgets/encryption_badge.dart';
 import '../../../shared/widgets/mood_chip.dart';
 import '../../../shared/widgets/partner_orb.dart';
 import '../../../../core/di/injection.dart';
+import '../../../../core/theme/cycle_phase_colors.dart';
+import '../../settings/bloc/theme_bloc.dart';
 import '../bloc/home_bloc.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -59,6 +61,9 @@ class _HomeBody extends StatelessWidget {
         final isOnline     = s?.isOnline             ?? false;
         final recentMoods  = s?.recentMoods          ?? [];
         final unreadChat   = s?.unreadChat           ?? 0;
+        // The cycle phase colour when the app is tinted by it, else the usual pink.
+        final tint         = context.watch<ThemeBloc>().state;
+        final glowColor    = tint.cycleTintOn ? tint.cyclePhase!.color : AppColors.pink;
 
         return Scaffold(
           backgroundColor: AppColors.bg1,
@@ -72,7 +77,7 @@ class _HomeBody extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: RadialGradient(
-                      colors: [AppColors.pink.withValues(alpha: 0.15), Colors.transparent],
+                      colors: [glowColor.withValues(alpha: 0.15), Colors.transparent],
                     ),
                   ),
                 ),
@@ -173,6 +178,7 @@ class _HomeBody extends StatelessWidget {
                           _ActionPill('💬', 'Question', () => context.push(RouteNames.question)),
                           _ActionPill('💌', 'Chat', () => context.push(RouteNames.chat), badge: unreadChat),
                           _ActionPill('🎮', 'Games', () => context.push(RouteNames.games)),
+                          _ActionPill('🌸', 'Cycle', () => context.push(RouteNames.cycle)),
                         ],
                       ),
                     ),

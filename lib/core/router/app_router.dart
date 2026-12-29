@@ -8,6 +8,7 @@ import '../../presentation/features/home/screens/home_screen.dart';
 import '../../presentation/features/location/screens/location_screen.dart';
 import '../../presentation/features/memory/screens/memory_detail_screen.dart';
 import '../../presentation/features/memory/screens/memory_space_screen.dart';
+import '../../presentation/features/cycle/screens/cycle_screen.dart';
 import '../../presentation/features/mood/screens/mood_screen.dart';
 import '../../presentation/features/mood_insights/screens/mood_insights_screen.dart';
 import '../../presentation/features/activity/screens/activity_screen.dart';
@@ -135,7 +136,8 @@ abstract final class AppRouter {
       GoRoute(
         path: RouteNames.chat,
         parentNavigatorKey: _rootKey,
-        builder: (_, __) => const ChatScreen(),
+        // `extra` is a text to send as the first message (a shared conversation card).
+        builder: (_, state) => ChatScreen(share: state.extra is String ? state.extra as String : null),
       ),
       GoRoute(
         path: RouteNames.games,
@@ -186,6 +188,11 @@ abstract final class AppRouter {
         path: RouteNames.mood,
         parentNavigatorKey: _rootKey,
         builder: (_, __) => const MoodScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.cycle,
+        parentNavigatorKey: _rootKey,
+        builder: (_, __) => const CycleScreen(),
       ),
       GoRoute(
         path: '/memories/:id',

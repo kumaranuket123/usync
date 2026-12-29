@@ -11,7 +11,8 @@ enum NotifType {
   locate,
   question,
   game,
-  chat;
+  chat,
+  cycle;
 
   String get emoji => switch (this) {
     NotifType.touch      => '👆',
@@ -24,6 +25,7 @@ enum NotifType {
     NotifType.question   => '💬',
     NotifType.game       => '🎮',
     NotifType.chat       => '💬',
+    NotifType.cycle      => '🌸',
   };
 
   Color get iconBackground => switch (this) {
@@ -37,6 +39,7 @@ enum NotifType {
     NotifType.question   => const Color(0x1F00D4FF),
     NotifType.game       => const Color(0x1FFFD700),
     NotifType.chat       => const Color(0x1F00D4FF),
+    NotifType.cycle      => const Color(0x1FFF2D78),
   };
 
   /// Settings group: 'locate' (a requested fix) is controlled together with 'location'.
