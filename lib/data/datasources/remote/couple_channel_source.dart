@@ -43,10 +43,19 @@ class CoupleChannel {
   Timer?   _trackTimer;
   String?  _lastTrackJson;
   final _ready = Completer<void>();
+  final _synced = Completer<void>();
 
   /// Completes the first time the channel is joined. It never completes with an
   /// error, so a failed first attempt cannot poison later sends.
   Future<void> get ready => _ready.future;
+
+  /// The screen this user last announced (see [track]), or null.
+  String? get announcedScreen => _tracked?['screen'] as String?;
+
+  /// Waits for the first Presence sync, so [presenceScreens] says who is where and not "nobody yet", but only
+  /// for [timeout]. Joining the channel is not enough: the sync arrives a moment after it.
+  Future<void> whenPresenceSynced([Duration timeout = const Duration(seconds: 2)]) =>
+      _synced.future.timeout(timeout, onTimeout: () {});
 
   /// Waits for the channel to be joined, but only for [timeout].
   Future<void> whenReady([Duration timeout = const Duration(seconds: 5)]) =>
@@ -77,6 +86,7 @@ class CoupleChannel {
               p.payload['user_id'] as String: p.payload['screen'] as String?,
       };
       presenceSynced = true;
+      if (!_synced.isCompleted) _synced.complete();
       if (!onlineUsers.isClosed) onlineUsers.add(online);
     });
 

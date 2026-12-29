@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
 
+import '../../../core/services/chat_inbox_sync.dart';
 import '../../../data/repositories/legacy_content_sealer.dart';
 import '../../../domain/repositories/i_chat_repository.dart';
 import '../../../domain/repositories/i_encryption_repository.dart';
@@ -34,7 +37,11 @@ class _EncryptionSyncGateState extends State<EncryptionSyncGate> with WidgetsBin
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && DateTime.now().difference(_lastSync) > const Duration(seconds: 20)) _sync();
+    if (state != AppLifecycleState.resumed) return;
+    // Every time the app comes back, before (and regardless of) the key sync below: messages that arrived
+    // while it slept are fetched at once instead of waiting for a dead connection to notice.
+    unawaited(ChatInboxSync.pullNow(refreshStream: true));
+    if (DateTime.now().difference(_lastSync) > const Duration(seconds: 20)) _sync();
   }
 
   Future<void> _sync() async {

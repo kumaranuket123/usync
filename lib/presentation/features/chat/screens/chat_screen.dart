@@ -166,13 +166,7 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Private chat', style: AppTextStyles.h2.copyWith(fontSize: 22)),
-                        BlocSelector<ChatBloc, ChatState, bool>(
-                          selector: (s) => s.partnerTyping,
-                          builder: (_, typing) => Text(
-                            typing ? 'typing…' : '🔒 Encrypted',
-                            style: typing ? AppTextStyles.label.copyWith(color: AppColors.online, fontWeight: FontWeight.w600) : AppTextStyles.label,
-                          ),
-                        ),
+                        Text('🔒 Encrypted', style: AppTextStyles.label),
                       ],
                     ),
                   ),
@@ -242,12 +236,52 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                 },
               ),
             ),
+            const _TypingIndicator(),
             const _InputBar(),
           ],
         ),
       ),
     );
   }
+}
+
+/// Three moving dots in a partner-side bubble, just above the message box, while the partner is typing.
+class _TypingIndicator extends StatelessWidget {
+  const _TypingIndicator();
+
+  @override
+  Widget build(BuildContext context) => BlocSelector<ChatBloc, ChatState, bool>(
+        selector: (s) => s.partnerTyping,
+        builder: (_, typing) => AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          alignment: Alignment.bottomLeft,
+          child: !typing
+              ? const SizedBox(width: double.infinity)
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: Semantics(
+                    label: 'Your partner is typing',
+                    liveRegion: true,
+                    child: Container(
+                      margin: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppColors.cyan.withValues(alpha: 0.14),
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(16),
+                          topRight: Radius.circular(16),
+                          bottomLeft: Radius.circular(4),
+                          bottomRight: Radius.circular(16),
+                        ),
+                        border: Border.all(color: AppColors.cyan.withValues(alpha: 0.5)),
+                      ),
+                      child: const LoadingDots(color: AppColors.cyan),
+                    ),
+                  ),
+                ),
+        ),
+      );
 }
 
 bool _sameDay(DateTime a, DateTime b) {

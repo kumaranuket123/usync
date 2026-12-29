@@ -118,8 +118,9 @@ class ChatRepository implements IChatRepository {
     _inboxSub = client.from(_table).stream(primaryKey: ['id']).eq('couple_id', coupleId).listen(
       (rows) {
         _resubscribes = 0;
+        _snapshots++;
         _lastRows = rows;
-        _queued = rows;
+        _queued = _merge(_queued, rows);
         unawaited(_drain());
       },
       onError: (Object _) => again(),
@@ -134,11 +135,41 @@ class ChatRepository implements IChatRepository {
     final key = _inboxKey;
     if (key == null || _couple.isEmpty) return;
     _resubscribes = 0;
-    if (_inboxSub == null && local.owner == key) _subscribe(_couple, _generation);
+    // Always a fresh stream, not only when the old one is gone: after the app slept its connection can be
+    // dead without ever reporting it, and a stale stream would hold new messages back until it noticed.
+    if (local.owner == key) _subscribe(_couple, _generation);
     if (_lastRows != null) _requeueLast();
   }
 
+  /// One fetch of the mailbox over plain HTTP, handed to the same collecting pass as the live stream's
+  /// snapshots (rows still waiting are merged by id, so this never collects twice).
+  @override
+  Future<void> collectNow() async {
+    final generation = _generation;
+    final coupleId = _couple;
+    if (coupleId.isEmpty || _me.isEmpty) return;
+    try {
+      final seen = _snapshots;
+      final fetched = await client.from(_table).select().eq('couple_id', coupleId).timeout(const Duration(seconds: 15));
+      if (generation != _generation) return; // signed out meanwhile
+      // The stream may have delivered newer rows while this was in flight: add to them, never replace them.
+      final rows = seen == _snapshots ? fetched : _merge(fetched, _lastRows);
+      _lastRows = rows;
+      _queued = _merge(_queued, rows);
+      await _drain();
+    } catch (e) {
+      debugPrint('Could not fetch waiting chat messages: ${e.runtimeType}');
+    }
+  }
+
   List<Map<String, dynamic>>? _lastRows;
+  /// Counts the live stream's snapshots, so an HTTP fetch can tell that one arrived while it was running.
+  int _snapshots = 0;
+
+  /// Rows of both, one per id, [newer] winning. A row that is already collected only gets acked again.
+  static List<Map<String, dynamic>> _merge(List<Map<String, dynamic>>? older, List<Map<String, dynamic>>? newer) => {
+        for (final r in [...?older, ...?newer]) r['id']: r,
+      }.values.toList();
   /// Receipts whose first send failed: a retry would otherwise find the message already marked and send nothing.
   final _unsentDelivered = <String>{};
   final _unsentRead = <String>{};
@@ -181,7 +212,7 @@ class ChatRepository implements IChatRepository {
     await local.reset();
   }
 
-  /// One pass at a time; a newer snapshot replaces one that is still waiting.
+  /// One pass at a time; rows that arrive meanwhile wait together for the next one.
   Future<void> _drain() async {
     if (_draining) return;
     _draining = true;
@@ -567,6 +598,8 @@ class ChatRepository implements IChatRepository {
     try {
       final channel = channelSource.open(coupleId);
       await channel.whenReady(const Duration(seconds: 3));
+      // Joined is not enough: who is in the chat is only known after the first Presence sync.
+      await channel.whenPresenceSynced();
       if (channel.presenceSynced) {
         final partnerHere = channel.presenceScreens.entries.any((e) => e.key != userId && e.value == screen);
         if (partnerHere) return;

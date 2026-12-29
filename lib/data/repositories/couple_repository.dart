@@ -234,9 +234,13 @@ class CoupleRepository implements ICoupleRepository {
   Future<void> updatePresence(String coupleId, String userId, {required bool isOnline}) async {
     final channel = channelSource.open(coupleId);
     if (isOnline) {
+      // Keep the screen already announced (the chat, the canvas...): Home finishes loading after a screen
+      // opened on top of it and must not replace "I am in the chat" with "I am online somewhere".
+      final screen = channel.announcedScreen;
       await channel.track({
         'user_id':    userId,
         'updated_at': DateTime.now().millisecondsSinceEpoch,
+        if (screen != null) 'screen': screen,
       });
     } else {
       await channel.untrack();

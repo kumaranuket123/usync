@@ -5,6 +5,7 @@ import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/route_names.dart';
+import '../../../core/router/top_location.dart';
 import '../../../core/services/share_intake_service.dart';
 
 /// Opens the chat when another app shares something to Usync (the chat then stages it above the message
@@ -40,7 +41,7 @@ class _ShareOpenGateState extends State<ShareOpenGate> {
     if (!mounted || !intake.hasPending) return;
     final router = GoRouter.of(context);
     // Already in the chat: it takes what arrived by itself.
-    if (router.routerDelegate.currentConfiguration.uri.path == RouteNames.chat) return;
+    if (topLocation(router) == RouteNames.chat) return;
     router.push(RouteNames.chat);
   }
 

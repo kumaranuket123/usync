@@ -233,6 +233,31 @@ void main() {
       expect(control, {'c': 'receipt', 'k': 'delivered', 'ids': ['m1']});
     });
 
+    test('collectNow fetches what the server holds over plain HTTP and collects it, no live stream needed', () async {
+      await collect(const []); // this phone is signed in as "me" in couple c1
+      final waiting = await row('m1', {'t': 'are you there?'});
+      backend.requests.clear();
+      backend.respond((r) => r.method == 'GET' && r.path.endsWith('/chat_messages') ? FakeBackend.ok([waiting]) : FakeBackend.ok('ok'));
+
+      await repo.collectNow();
+
+      expect(backend.requests.first.method, 'GET');
+      expect(backend.requests.first.query['couple_id'], 'eq.c1');
+      expect((await local.chat.get('m1'))!['t'], 'are you there?');
+      expect((rpc('ack_chat_messages').json as Map)['p_ids'], ['m1']);
+      expect(sentControls(), hasLength(1), reason: 'and the partner is told it was delivered');
+    });
+
+    test('collectNow does nothing before the inbox is started, and never throws when the server cannot be reached', () async {
+      await repo.collectNow();
+      expect(backend.requests, isEmpty);
+
+      await collect(const []);
+      backend.requests.clear();
+      backend.respond((_) => throw Exception('offline'));
+      await repo.collectNow(); // must not throw
+    });
+
     test('a message already saved is only collected again, not duplicated or reported twice', () async {
       final m = await row('m1', {'t': 'hi'});
       await collect([m]);

@@ -223,6 +223,8 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     // Collects what the partner sent (Home does too; this is a no-op then) and drops what has expired.
     try {
       await chatRepository.startInbox(coupleId: _coupleId, userId: _userId);
+      // Whatever the server holds for this phone, now: the live connection may not have noticed yet.
+      unawaited(chatRepository.collectNow());
       await chatRepository.purgeExpired();
     } catch (_) {}
     await _sub?.cancel();

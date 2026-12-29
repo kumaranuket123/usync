@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
@@ -10,7 +11,10 @@ import '../../domain/repositories/i_notification_repository.dart';
 import '../constants/route_names.dart';
 import '../di/injection.dart';
 import '../router/app_router.dart';
+import '../router/top_location.dart';
 import 'chat_delivery_service.dart';
+import 'chat_inbox_sync.dart';
+import 'push_banner_policy.dart';
 import 'home_widget_service.dart';
 import 'location_sync_service.dart';
 import '../utils/app_snack_bar.dart';
@@ -73,8 +77,13 @@ abstract final class PushNotificationService {
     }
     // Save the new notification on this phone (the server only holds it until then).
     getIt<INotificationRepository>().collect();
+    // A chat push means a message is waiting: fetch it now, whatever the live connection is doing.
+    if (message.data['type'] == 'chat') unawaited(ChatInboxSync.pullNow());
     // The user switched push notifications off: no banners either.
     if (!getIt<PrefsSource>().notificationsEnabled) return;
+    // The chat is open: its messages show there, so no banner on top of it.
+    final path = topLocation(AppRouter.router);
+    if (!pushShowsBanner(type: message.data['type'] as String?, currentPath: path)) return;
     if (message.data['action'] == 'locate') {
       LocationSyncService.answerLocateRequest();
       return;
@@ -102,6 +111,9 @@ abstract final class PushNotificationService {
       _       => RouteNames.notifications,
     };
     getIt<INotificationRepository>().collect(); // fetch it now so the list is filled when the screen opens
+    // The chat is not fetched by the line above: pull its waiting messages (and renew the live connection,
+    // which may have slept) so they are there when the chat opens, not some seconds later.
+    if (message.data['type'] == 'chat') unawaited(ChatInboxSync.pullNow(refreshStream: true));
     AppRouter.router
       ..go(RouteNames.home)
       ..push(target);

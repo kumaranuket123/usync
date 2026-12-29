@@ -10,9 +10,16 @@ abstract interface class IChatRepository {
   /// as the app is open.
   Future<void> startInbox({required String coupleId, required String userId});
 
-  /// The phone is back (app resumed, couple key arrived): restart a collecting stream that ended and try
-  /// again the messages that could not be opened before.
+  /// The phone is back (app resumed, couple key arrived): replace the collecting stream with a fresh one (a
+  /// live connection that slept in the background may be dead without saying so) and try again the
+  /// messages that could not be opened before.
   Future<void> recheckInbox();
+
+  /// Asks the server for the messages waiting for this phone right now and collects them, without relying
+  /// on the live connection. Used when a notification arrives or is tapped, when the app comes back and
+  /// when the chat opens, so a message the server holds is never waiting on a connection to notice.
+  /// Does nothing before [startInbox]; never throws.
+  Future<void> collectNow();
 
   /// Sign-out, or the couple ended: stops collecting and wipes the history kept on this phone.
   Future<void> reset();
