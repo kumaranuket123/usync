@@ -32,6 +32,7 @@ import '../../../shared/widgets/neon_back_button.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../bloc/chat_bloc.dart';
 import '../bloc/incoming_message.dart';
+import 'jump_to_latest.dart';
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({super.key, this.share});
@@ -202,63 +203,77 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
               ),
             ),
             Expanded(
-              child: BlocBuilder<ChatBloc, ChatState>(
-                builder: (context, state) {
-                  if (state.loading) return const Center(child: LoadingDots());
-                  if (state.messages.isEmpty && state.notices.isEmpty) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 32),
-                        child: Text(
-                          'Say something sweet.\nMessages, photos and voice notes only you two can read. They stay on your phones until you delete them; tap the timer if you want them to vanish after being read.',
-                          style: AppTextStyles.bodyMuted,
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    );
-                  }
-                  // Messages and "timer changed" lines in the order they happened; the newest is at the bottom.
-                  final items = <({DateTime at, Object item})>[
-                    for (final m in state.messages) (at: m.createdAt, item: m),
-                    for (final n in state.notices) (at: n.at, item: n),
-                  ]..sort((a, b) => b.at.compareTo(a.at));
-                  _order = [for (final i in items) i.item is ChatMessage ? (i.item as ChatMessage).id : ''];
-                  return NotificationListener<ScrollNotification>(
-                    // Near the top (the end of a reversed list): bring in an older page.
-                    onNotification: (n) {
-                      if (state.hasOlder && n.metrics.extentAfter < 400) context.read<ChatBloc>().add(ChatOlderRequested());
-                      return false;
-                    },
-                    child: ListView.builder(
-                      controller: _scroll,
-                      reverse: true, // newest at the bottom, and the list stays there
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                      itemCount: items.length,
-                      itemBuilder: (_, i) {
-                        final item = items[i].item;
-                        final Widget row;
-                        if (item is ChatTimerNotice) {
-                          row = _TimerNoticeLine(key: ValueKey(item), notice: item);
-                        } else {
-                          final m = item as ChatMessage;
-                          row = KeyedSubtree(
-                            key: _keys.putIfAbsent(m.id, GlobalKey.new),
-                            child: _Bubble(key: ValueKey(m.id), message: m, state: state, highlighted: _highlight == m.id),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: BlocBuilder<ChatBloc, ChatState>(
+                      builder: (context, state) {
+                        if (state.loading) return const Center(child: LoadingDots());
+                        if (state.messages.isEmpty && state.notices.isEmpty) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 32),
+                              child: Text(
+                                'Say something sweet.\nMessages, photos and voice notes only you two can read. They stay on your phones until you delete them; tap the timer if you want them to vanish after being read.',
+                                style: AppTextStyles.bodyMuted,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
                           );
                         }
-                        // The list is newest first, so the next item is the older one: a new day starts here
-                        // when that one is from another day (or there is none).
-                        final startsDay = i == items.length - 1 || !_sameDay(items[i + 1].at, items[i].at);
-                        if (!startsDay) return row;
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [_DayLabel(day: items[i].at), row],
+                        // Messages and "timer changed" lines in the order they happened; the newest is at the bottom.
+                        final items = <({DateTime at, Object item})>[
+                          for (final m in state.messages) (at: m.createdAt, item: m),
+                          for (final n in state.notices) (at: n.at, item: n),
+                        ]..sort((a, b) => b.at.compareTo(a.at));
+                        _order = [for (final i in items) i.item is ChatMessage ? (i.item as ChatMessage).id : ''];
+                        return NotificationListener<ScrollNotification>(
+                          // Near the top (the end of a reversed list): bring in an older page.
+                          onNotification: (n) {
+                            if (state.hasOlder && n.metrics.extentAfter < 400) context.read<ChatBloc>().add(ChatOlderRequested());
+                            return false;
+                          },
+                          child: ListView.builder(
+                            controller: _scroll,
+                            reverse: true, // newest at the bottom, and the list stays there
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                            itemCount: items.length,
+                            itemBuilder: (_, i) {
+                              final item = items[i].item;
+                              final Widget row;
+                              if (item is ChatTimerNotice) {
+                                row = _TimerNoticeLine(key: ValueKey(item), notice: item);
+                              } else {
+                                final m = item as ChatMessage;
+                                row = KeyedSubtree(
+                                  key: _keys.putIfAbsent(m.id, GlobalKey.new),
+                                  child: _Bubble(key: ValueKey(m.id), message: m, state: state, highlighted: _highlight == m.id),
+                                );
+                              }
+                              // The list is newest first, so the next item is the older one: a new day starts here
+                              // when that one is from another day (or there is none).
+                              final startsDay = i == items.length - 1 || !_sameDay(items[i + 1].at, items[i].at);
+                              if (!startsDay) return row;
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [_DayLabel(day: items[i].at), row],
+                              );
+                            },
+                          ),
                         );
                       },
                     ),
-                  );
-                },
+                  ),
+                  Positioned(
+                    right: 12,
+                    bottom: 8,
+                    child: BlocBuilder<ChatBloc, ChatState>(
+                      buildWhen: (a, b) => a.messages != b.messages,
+                      builder: (_, state) => JumpToLatest(scroll: _scroll, messages: state.messages, userId: state.userId),
+                    ),
+                  ),
+                ],
               ),
             ),
             const _TypingIndicator(),
