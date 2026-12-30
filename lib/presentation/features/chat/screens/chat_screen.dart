@@ -447,7 +447,7 @@ Future<void> saveChatMedia(BuildContext context, ChatMessage message, Future<Uin
   }
 }
 
-enum _MessageAction { save, deleteForMe, deleteForEveryone }
+enum _MessageAction { otherEmoji, save, deleteForMe, deleteForEveryone }
 
 class _Bubble extends StatelessWidget {
   const _Bubble({super.key, required this.message, required this.state, this.highlighted = false});
@@ -465,9 +465,12 @@ class _Bubble extends StatelessWidget {
       onReply: () => context.read<ChatBloc>().add(ChatReplyStarted(message)),
       child: Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        // Hold a message to delete it.
-        onLongPress: () => _askDelete(context),
+      child: Column(
+        crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [GestureDetector(
+        // Hold a message to react to it or delete it.
+        onLongPress: () => _showActions(context),
         child: AnimatedContainer(
         duration: const Duration(milliseconds: 250),
         margin: const EdgeInsets.symmetric(vertical: 4),
@@ -523,25 +526,70 @@ class _Bubble extends StatelessWidget {
         ),
       ),
       ),
+        if (message.myReaction != null || message.partnerReaction != null)
+          _Reactions(
+            message: message,
+            // A tap takes your own reaction back.
+            onTap: message.myReaction == null ? null : () => context.read<ChatBloc>().add(ChatReacted(message, null)),
+          ),
+      ]),
       ),
     );
   }
 
-  Future<void> _askDelete(BuildContext context) async {
+  Future<void> _showActions(BuildContext context) async {
     HapticUtil.medium();
     final bloc = context.read<ChatBloc>();
     final mine = message.isMine(state.userId);
+    final emojis = reactionRow(bloc.recentReactions, ChatMessage.reactionChoices);
     final choice = await showModalBottomSheet<_MessageAction>(
       context: context,
       backgroundColor: AppColors.bg2,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (sheet) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!message.locked)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (final emoji in emojis)
+                        Semantics(
+                          button: true,
+                          selected: message.myReaction == emoji,
+                          label: 'React with $emoji',
+                          child: GestureDetector(
+                            onTap: () {
+                              Navigator.of(sheet).pop();
+                              bloc.add(ChatReacted(message, emoji));
+                            },
+                            child: Container(
+                              width: 42,
+                              height: 42,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: message.myReaction == emoji ? AppColors.pink.withValues(alpha: 0.3) : AppColors.glass,
+                              ),
+                              child: ExcludeSemantics(child: Text(emoji, style: const TextStyle(fontSize: 24))),
+                            ),
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: 'React with another emoji',
+                        icon: const Icon(Icons.add, color: AppColors.textPrimary),
+                        onPressed: () => Navigator.of(sheet).pop(_MessageAction.otherEmoji),
+                      ),
+                    ],
+                  ),
+                ),
               if (message.canSave)
                 ListTile(
                   leading: const Icon(Icons.download_outlined, color: AppColors.textPrimary),
@@ -576,7 +624,11 @@ class _Bubble extends StatelessWidget {
         ),
       ),
     );
-    if (choice == _MessageAction.save) {
+    if (choice == _MessageAction.otherEmoji) {
+      if (!context.mounted) return;
+      final emoji = await showDialog<String>(context: context, builder: (_) => const _EmojiDialog());
+      if (emoji != null) bloc.add(ChatReacted(message, emoji));
+    } else if (choice == _MessageAction.save) {
       if (context.mounted) await _saveMedia(context);
     } else if (choice != null) {
       bloc.add(ChatMessageDeleted(message.id, forEveryone: choice == _MessageAction.deleteForEveryone));
@@ -594,6 +646,61 @@ class _Bubble extends StatelessWidget {
       ChatKind.image => _ImageContent(message: message, mine: message.isMine(state.userId)),
       ChatKind.voice => _VoiceContent(message: message, mine: message.isMine(state.userId)),
     };
+  }
+}
+
+/// Takes any emoji from the phone's keyboard; closes as soon as one is typed.
+class _EmojiDialog extends StatelessWidget {
+  const _EmojiDialog();
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        backgroundColor: AppColors.bg2,
+        title: const Text('React with any emoji', style: TextStyle(color: Colors.white, fontSize: 18)),
+        content: TextField(
+          autofocus: true,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 28, color: AppColors.textPrimary),
+          decoration: InputDecoration(hintText: 'Pick one on your keyboard', hintStyle: AppTextStyles.bodyMuted),
+          onChanged: (text) {
+            final emoji = firstEmoji(text);
+            if (emoji != null) Navigator.of(context).pop(emoji);
+          },
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel', style: TextStyle(color: AppColors.textMuted))),
+        ],
+      );
+}
+
+/// The emoji on a message, in a small pill under its bubble: yours and your partner's, as one with a count
+/// when they are the same.
+class _Reactions extends StatelessWidget {
+  const _Reactions({required this.message, this.onTap});
+  final ChatMessage message;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = message.myReaction, theirs = message.partnerReaction;
+    final text = mine != null && mine == theirs ? '$mine 2' : [theirs, mine].nonNulls.join(' ');
+    return Semantics(
+      button: onTap != null,
+      label: 'Reactions $text',
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          margin: const EdgeInsets.only(left: 6, right: 6, bottom: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppColors.bg2,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.glassBorder),
+          ),
+          child: ExcludeSemantics(child: Text(text, style: const TextStyle(fontSize: 14, color: AppColors.textPrimary))),
+        ),
+      ),
+    );
   }
 }
 

@@ -100,7 +100,12 @@ class ChatMessage extends Equatable {
     this.locked = false,
     this.ttlSeconds = 0,
     this.reply,
+    this.myReaction,
+    this.partnerReaction,
   });
+
+  /// The emoji offered when a message is held.
+  static const reactionChoices = ['❤️', '😘', '😂', '😮', '😢', '👍'];
 
   final String    id;
   final String    coupleId;
@@ -130,6 +135,9 @@ class ChatMessage extends Equatable {
   bool get canSave => !locked && (kind == ChatKind.image || kind == ChatKind.voice) && (ttlSeconds == 0 || ttlSeconds >= 3600);
   /// The message this one answers, if it is a reply.
   final ChatReply? reply;
+  /// One emoji each of the two of you has put on this message, or null.
+  final String? myReaction;
+  final String? partnerReaction;
 
   bool get isSeen => seenAt != null;
   bool get isDelivered => deliveredAt != null;
@@ -137,7 +145,7 @@ class ChatMessage extends Equatable {
   bool isExpired(DateTime now) => expiresAt != null && !now.isBefore(expiresAt!);
 
   @override
-  List<Object?> get props => [id, kind, text, durationMs, mediaPath, seenAt, deliveredAt, pending, expiresAt, locked, ttlSeconds, reply];
+  List<Object?> get props => [id, kind, text, durationMs, mediaPath, seenAt, deliveredAt, pending, expiresAt, locked, ttlSeconds, reply, myReaction, partnerReaction];
 }
 
 /// A line in the chat that says the timer was changed ("You set messages to vanish 1 minute after seen").

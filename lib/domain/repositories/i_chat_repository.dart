@@ -64,6 +64,13 @@ abstract interface class IChatRepository {
   /// the partner so their phone starts it too and shows the blue ticks.
   Future<void> markSeen(List<String> ids);
 
+  /// Emoji this user reacted with on this phone, latest first.
+  List<String> get recentReactions;
+
+  /// Puts [emoji] on the message [id] as this user's reaction (null takes it back), here at once and on the
+  /// partner's phone through the mailbox (queued when offline). Without the couple key it throws `EncryptionNotReady`.
+  Future<void> react({required String coupleId, required String id, String? emoji});
+
   /// The photo or voice note of [message] (already on this phone), or null.
   Future<Uint8List?> loadMedia(ChatMessage message);
 

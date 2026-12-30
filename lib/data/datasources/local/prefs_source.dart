@@ -65,6 +65,11 @@ class PrefsSource {
     await prefs.remove('backup_paused');
   }
 
+  /// Emoji this user reacted with, latest first.
+  List<String> get recentReactions => prefs.getStringList('recent_reactions') ?? const [];
+  Future<void> addRecentReaction(String emoji) =>
+      prefs.setStringList('recent_reactions', <String>{emoji, ...recentReactions}.take(6).toList());
+
   // ── Push token ────────────────────────────────────────────────
   /// The token last written to the server for [uid] and when (ms since epoch).
   ({String token, int savedAt})? fcmSaved(String uid) {
@@ -107,6 +112,7 @@ class PrefsSource {
     await prefs.remove('setting_gallery_backup');
     await prefs.remove('gallery_saved_ids');
     await prefs.remove('cycle_tint');
+    await prefs.remove('recent_reactions');
     // The chat is wiped at sign-out, so this phone must not overwrite the backup afterwards.
     await prefs.remove('backup_frequency');
     await prefs.remove('backup_media');

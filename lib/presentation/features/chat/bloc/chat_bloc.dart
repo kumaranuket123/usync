@@ -63,6 +63,13 @@ class ChatTimerChanged extends ChatEvent {
   final ChatTimer timer;
 }
 
+/// The user picked [emoji] for a message; picking the one already there (or null) takes it back.
+class ChatReacted extends ChatEvent {
+  ChatReacted(this.message, this.emoji);
+  final ChatMessage message;
+  final String? emoji;
+}
+
 /// The user started or stopped typing a message (any text in the box counts).
 class ChatTypingChanged extends ChatEvent {
   ChatTypingChanged({required this.typing});
@@ -159,6 +166,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     on<ChatReplyCancelled>((_, emit) { _replyTo = null; _show(emit); });
     on<ChatTimerChanged>(_onTimerChanged);
     on<ChatTypingChanged>(_onTyping);
+    on<ChatReacted>(_onReacted);
     on<_PartnerTyping>(_onPartnerTyping);
     on<_TimerFromServer>((e, emit) {
       // The first value is just what the server has; a later different one is the partner's change.
@@ -351,6 +359,17 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     if (!state.loading) _show(emit);
   }
 
+  Future<void> _onReacted(ChatReacted e, Emitter<ChatState> emit) async {
+    if (_coupleId.isEmpty) return;
+    try {
+      await chatRepository.react(coupleId: _coupleId, id: e.message.id, emoji: e.emoji == e.message.myReaction ? null : e.emoji);
+    } on EncryptionNotReady catch (err) {
+      _show(emit, notice: err.message);
+    } catch (_) {
+      _show(emit, notice: 'Could not react. Try again.');
+    }
+  }
+
   void _onTyping(ChatTypingChanged e, Emitter<ChatState> emit) {
     if (_coupleId.isEmpty || _userId.isEmpty) return;
     final now = _clock();
@@ -376,6 +395,9 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     }
     if (_visible) _reportSeen();
   }
+
+  /// Emoji used before on this phone, latest first.
+  List<String> get recentReactions => chatRepository.recentReactions;
 
   /// The decrypted photo or voice note of [message] (kept in memory only), or null.
   Future<Uint8List?> loadMedia(ChatMessage message) => chatRepository.loadMedia(message);

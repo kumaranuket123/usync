@@ -20,6 +20,8 @@ class ChatMessageModel {
         if (m.seenAt != null) 'seen': m.seenAt!.toUtc().microsecondsSinceEpoch,
         if (m.deliveredAt != null) 'del': m.deliveredAt!.toUtc().microsecondsSinceEpoch,
         if (m.expiresAt != null) 'exp': m.expiresAt!.toUtc().microsecondsSinceEpoch,
+        if (m.myReaction != null) 'rm': m.myReaction,
+        if (m.partnerReaction != null) 'rp': m.partnerReaction,
         'p':    m.pending,
         'm':    hasMedia,
       };
@@ -43,6 +45,8 @@ class ChatMessageModel {
       pending:     map['p'] == true,
       ttlSeconds:  map['ttl'] as int? ?? 0,
       reply:       ChatReply.fromJson(map['r']),
+      myReaction:      map['rm'] as String?,
+      partnerReaction: map['rp'] as String?,
     );
   }
 }

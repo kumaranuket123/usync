@@ -375,10 +375,20 @@ class ChatRepository implements IChatRepository {
         await local.delete(mine);
         // Not here yet (still on its way): remember the delete, so it is not saved when it does arrive.
         await local.forget([for (final id in ids) if (!local.has(id)) id]);
+      case 'reaction':
+        final emoji = content['e'];
+        // An emoji is a few code units; anything longer is not one.
+        if (emoji != null && (emoji is! String || emoji.length > 32)) return;
+        for (final messageId in ids) {
+          await local.update(messageId, (m) => _withReaction(m, 'rp', emoji as String?));
+        }
       case 'clear':
         await local.delete(local.idsAtOrBefore(_micros(DateTime.parse(row['created_at'] as String))));
     }
   }
+
+  static Map<String, dynamic> _withReaction(Map<String, dynamic> m, String key, String? emoji) =>
+      {...m, key: emoji}..removeWhere((k, v) => k == key && v == null);
 
   // ── Reading ──────────────────────────────────────────────────────────────
 
@@ -693,6 +703,18 @@ class ChatRepository implements IChatRepository {
       await client.rpc('clear_chat', params: {'p_couple': coupleId});
     } catch (_) {}
     await _sendControl({'c': 'clear'}, coupleId: coupleId);
+  }
+
+  @override
+  List<String> get recentReactions => prefs.recentReactions;
+
+  @override
+  Future<void> react({required String coupleId, required String id, String? emoji}) async {
+    if (!await cipher.isReady(coupleId)) throw const EncryptionNotReady();
+    final found = await local.update(id, (m) => _withReaction(m, 'rm', emoji));
+    if (!found) return; // vanished or deleted meanwhile
+    if (emoji != null) await prefs.addRecentReaction(emoji);
+    await _sendControl({'c': 'reaction', 'ids': [id], 'e': emoji}, coupleId: coupleId);
   }
 
   /// Decrypted media kept in memory for a moment, so a photo or voice note is not read from the box again

@@ -281,6 +281,15 @@ void main() {
       expect((rpc('ack_chat_messages').json as Map)['p_ids'], ['m1']);
     });
 
+    test('the partner\'s reaction lands on the message and goes when they take it back', () async {
+      await collect([await row('m1', {'t': 'x'})]);
+      await collect([await row('r1', {'c': 'reaction', 'ids': ['m1'], 'e': '😂'}, kind: 'control')]);
+      expect((await local.chat.get('m1'))!['rp'], '😂');
+      expect((await local.chat.get('m1'))!.containsKey('rm'), isFalse);
+      await collect([await row('r2', {'c': 'reaction', 'ids': ['m1'], 'e': null}, kind: 'control')]);
+      expect((await local.chat.get('m1'))!.containsKey('rp'), isFalse);
+    });
+
     test('a "delete for everyone" that arrives before its message wins when the message follows', () async {
       await collect([await row('d1', {'c': 'delete', 'ids': ['m1']}, kind: 'control', created: '2026-06-01T10:00:00+00:00')]);
       await collect([await row('m1', {'t': 'never show'}, created: '2026-06-01T09:00:00+00:00')]);
@@ -424,6 +433,27 @@ void main() {
     final control = backend.requests.lastWhere((r) => r.path.endsWith('/rpc/send_chat_message')).json as Map;
     expect(control['p_kind'], 'control');
     expect(await cipher.openJson(control['p_enc'] as String, coupleId: 'c1', table: 'chat_messages', rowId: control['p_id'] as String), {'c': 'delete', 'ids': [id]});
+  });
+
+  test('a reaction is kept here, sent sealed, and can be taken back', () async {
+    await repo.sendImage(coupleId: 'c1', userId: 'u1', bytes: Uint8List.fromList([1]));
+    final id = (rpc('send_chat_message').json as Map)['p_id'] as String;
+    Future<Map<String, dynamic>> lastControl() async {
+      final p = backend.requests.lastWhere((r) => r.path.endsWith('/rpc/send_chat_message')).json as Map;
+      expect(p['p_kind'], 'control');
+      return cipher.openJson(p['p_enc'] as String, coupleId: 'c1', table: 'chat_messages', rowId: p['p_id'] as String);
+    }
+
+    await repo.react(coupleId: 'c1', id: id, emoji: '❤️');
+    expect((await local.chat.get(id))!['rm'], '❤️');
+    await repo.react(coupleId: 'c1', id: id, emoji: '🔥');
+    await repo.react(coupleId: 'c1', id: id, emoji: '❤️');
+    expect(repo.recentReactions, ['❤️', '🔥']);
+    expect(await lastControl(), {'c': 'reaction', 'ids': [id], 'e': '❤️'});
+
+    await repo.react(coupleId: 'c1', id: id);
+    expect((await local.chat.get(id))!.containsKey('rm'), isFalse);
+    expect(await lastControl(), {'c': 'reaction', 'ids': [id], 'e': null});
   });
 
   test('clearing on this phone does not contact the server; for both it clears the mailbox and sends a control', () async {

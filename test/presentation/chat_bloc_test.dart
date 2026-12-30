@@ -19,6 +19,14 @@ class _FakeChat implements IChatRepository {
   bool delivered = true;
   bool seenFails = false;
 
+  final reactions = <(String, String?)>[];
+
+  @override
+  List<String> get recentReactions => const [];
+
+  @override
+  Future<void> react({required String coupleId, required String id, String? emoji}) async => reactions.add((id, emoji));
+
   @override
   Future<void> setTyping({required String coupleId, required String userId, required bool typing}) async => typingSignals.add(typing);
 
@@ -486,6 +494,16 @@ void main() {
       repo.changes.add([media('p', ChatKind.image)]);
       await pump(80);
       expect(bloc.state.messages.map((m) => m.id), ['p']);
+    });
+  });
+
+  group('reactions', () {
+    test('picking an emoji sets it, picking the same one again takes it back', () async {
+      final base = ChatMessage(id: 'm', coupleId: 'c', senderId: 'p', kind: ChatKind.voice, createdAt: DateTime(2026));
+      bloc.add(ChatReacted(base, '❤️'));
+      bloc.add(ChatReacted(ChatMessage(id: 'm', coupleId: 'c', senderId: 'p', kind: ChatKind.voice, createdAt: DateTime(2026), myReaction: '❤️'), '❤️'));
+      await pumpEventQueue();
+      expect(repo.reactions, [('m', '❤️'), ('m', null)]);
     });
   });
 
