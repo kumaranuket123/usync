@@ -759,9 +759,14 @@ class ChatRepository implements IChatRepository {
       .map((m) => m['typing'] == true);
 
   @override
-  Future<void> leaveChat({required String coupleId, required String userId}) =>
-      channelSource.open(coupleId).track({
-        'user_id':    userId,
-        'updated_at': DateTime.now().millisecondsSinceEpoch,
-      });
+  Future<void> leaveChat({required String coupleId, required String userId}) async {
+    final channel = channelSource.open(coupleId);
+    // The screen underneath may already have announced itself while the chat was closing: leave that alone.
+    final announced = channel.announcedScreen;
+    if (announced != null && announced != screen) return;
+    await channel.track({
+      'user_id':    userId,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
 }

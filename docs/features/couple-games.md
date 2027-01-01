@@ -1,6 +1,6 @@
 # Feature: Couple games
 
-Games the partners play together, live or at their own pace. All six games are playable: Tic-Tac-Toe, Would you rather, How well do you know me?, Conversation cards, Slap fight and Pen fight, built on one session model.
+Games the partners play together, live or at their own pace. All seven games are playable: Tic-Tac-Toe, Would you rather, How well do you know me?, Conversation cards, Slap fight, Pen fight and Delivery race, built on one session model.
 
 ## Screen: Games hub (/games)
 Opened from the Home "Games" pill and the Activity tab → Couple games. Lists every game with its status: start a game, your turn, or waiting for your partner. 
@@ -27,6 +27,20 @@ Difficulty (`PenDifficulty`): Easy has one rubber (a fixed round obstacle that p
 
 How it stays in step: the rules and physics are pure Dart (`lib/domain/games/pen_fight.dart`): a fixed 1/60 s step, friction, and an equal-mass collision. The flicker broadcasts a `pen` event with the flick (both pens, from its own side); the partner turns it around and plays the same simulation locally, so both see the motion. When the flicker's pen has stopped it sends `settled` with the final positions, which the partner snaps to (so small floating-point differences never decide a round). If `settled` does not arrive within 3 s the phone trusts its own result. A flick or `settled` that arrives twice is used once (`seq`). Hits play a tap (`assets/sounds/pen_tap.wav`, `PenSound`) and a haptic. Nothing is stored per flick; the session row only puts the game in the hub and sends the usual "started a game" push. Either partner can end the game.
 
+## Screen: Delivery race (/games/race)
+Sound effects (engine, countdown, pick-up, steal, crash and horn, win and lose) are synthesized WAV files `assets/sounds/race_*.wav`, played by `RaceSound`; the speaker button in the header mutes them for this visit. The art is all drawn by `race_painter.dart`.
+
+A live top-down scooter game in a small town (a grid of streets with blocks of buildings, fixed in `Town`). Drag anywhere to steer (a floating joystick). The camera follows your scooter, a mini map shows the whole town and an arrow points to what you need next.
+
+One parcel waits at one of three kitchens. Ride to it to pick it up, then take it to the marked house; **the first delivery wins the round**. Ride into the rider carrying it to steal it. After it changes hands it cannot be stolen for 2 s, and the rider who lost it stalls for 0.75 s. A loaded scooter is a little slower. Five cars drive fixed routes; hitting one stops you for 1 s.
+
+- **Live**: one partner taps "Invite to a race" (the usual "started a game" push). With both on the screen, either taps "Start": both get a 3 s countdown with the same kitchen, house and start point (from a seed). The score counts wins while the screen is open. Either partner can end the game.
+- **Practice**: ride a round alone; no session, no push.
+
+How it stays in step: the phone that pressed Start is the host and the only one that changes the parcel. Both send their position over the `race` Broadcast event about 5 times a second; the host's messages carry the parcel, the other phone's carry what it claims (pick up, steal, deliver) with the parcel revision it saw, so a claim made on old news is refused. Each phone judges a steal by what is on its own screen. Reports are numbered (a late one is not used) and carry the rider's last movement, so the other phone keeps the scooter moving between them. Nothing is stored per ride.
+
+When a round stops: a partner who leaves the screen ends it at once; one who is not heard from for 5 s (app in the background, another screen on top, connection lost) ends it too, and is told so. Neither counts as a win. The ride and its sounds pause whenever the race is not the screen on top. A new start from the partner replaces a running round; one that arrives while the race is out of sight is turned down. Coming back to the race announces it again, and an unchanged Presence answer never overrides the partner's own `hello`.
+
 ## Behaviour
 - One running game per kind per couple. Both pressing "Start" lands in the same game (`start_game` returns the running one).
 - A move names the version it was made on; a stale or out-of-turn move is rejected and the screen shows the real state.
@@ -51,6 +65,9 @@ How it stays in step: the rules and physics are pure Dart (`lib/domain/games/pen
 - `lib/presentation/features/games/bloc/slap_bloc.dart`, `screens/slap_screen.dart`, `ISlapRepository` / `SlapRepository` (Broadcast only), `lib/core/services/slap_sound.dart` (needs `audioplayers`)
 - `lib/domain/games/pen_fight.dart` (rules, physics, channel messages), `lib/presentation/features/games/bloc/pen_fight_bloc.dart`, `screens/pen_fight_screen.dart`, `IPenFightRepository` / `PenFightRepository` (Broadcast only), `lib/core/services/pen_sound.dart`
 - Tests: `test/domain/pen_fight_test.dart`, `test/presentation/pen_fight_bloc_test.dart`, `test/presentation/slap_bloc_test.dart`, `test/domain/tic_tac_toe_test.dart`, `test/presentation/tic_tac_toe_bloc_test.dart`, `test/presentation/would_you_rather_bloc_test.dart`, `test/presentation/quiz_bloc_test.dart`, `test/presentation/cards_bloc_test.dart`, `test/domain/quiz_scoring_test.dart`
+
+- Delivery race: migration `couple_games_race.sql` adds the `race` game type; `couple_games_race_drop_runs.sql` removes the best-run table of the earlier lane race. Nothing but the game session is stored.
+- Delivery race code: `lib/domain/games/delivery_race.dart` (town, rules, messages), `lib/presentation/features/games/bloc/race_bloc.dart`, `screens/race_screen.dart`, `IRaceRepository` / `RaceRepository` (Broadcast only); tests `test/domain/delivery_race_test.dart`, `test/presentation/race_bloc_test.dart`
 
 ## Old sessions are cleared
 Starting a new game (`start_game`) deletes the couple's finished sessions, and their `game_answers` with them (cascade), so only the latest game is kept. A game still running is never touched. Migration `games_keep_one_session.sql`.

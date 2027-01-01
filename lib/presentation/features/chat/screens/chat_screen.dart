@@ -79,6 +79,10 @@ class ChatScreen extends StatelessWidget {
   }
 }
 
+/// The app is not on screen (a notification shade over it does not count).
+bool _inBackground(AppLifecycleState? state) =>
+    state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+
 /// The app is in front and no other screen covers the chat.
 bool _chatOnTop(BuildContext context) =>
     WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && (ModalRoute.of(context)?.isCurrent ?? true);
@@ -115,14 +119,14 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) =>
       _bloc.add(ChatVisibilityChanged(visible: state == AppLifecycleState.resumed && !_covered));
 
-  /// The media screen is on top: nothing in the chat counts as looked at, and the partner's messages still
-  /// send a notification.
+  /// Another screen of the chat's own (media, backup) is on top: nothing in the chat counts as looked at,
+  /// and the partner's messages still send a notification.
   bool _covered = false;
 
-  Future<void> _openMedia() async {
+  Future<void> _openOver(String route) async {
     _covered = true;
     _bloc.add(ChatVisibilityChanged(visible: false));
-    await context.push(RouteNames.chatMedia);
+    await context.push(route);
     if (!mounted) return;
     _covered = false;
     _bloc.add(ChatVisibilityChanged(visible: true));
@@ -198,7 +202,7 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                   ),
                   const _TimerButton(),
                   const SizedBox(width: 8),
-                  _MoreButton(onMedia: _openMedia),
+                  _MoreButton(onMedia: () => _openOver(RouteNames.chatMedia)),
                 ],
               ),
             ),
@@ -222,7 +226,7 @@ class _BodyState extends State<_Body> with WidgetsBindingObserver {
                                     textAlign: TextAlign.center,
                                   ),
                                   TextButton(
-                                    onPressed: () => context.push(RouteNames.backup),
+                                    onPressed: () => _openOver(RouteNames.backup),
                                     child: const Text('New phone? Restore your chat backup'),
                                   ),
                                 ],
@@ -1049,7 +1053,7 @@ class _VoiceContent extends StatefulWidget {
   State<_VoiceContent> createState() => _VoiceContentState();
 }
 
-class _VoiceContentState extends State<_VoiceContent> {
+class _VoiceContentState extends State<_VoiceContent> with WidgetsBindingObserver {
   final _player = AudioPlayer();
   PlayerState _state = PlayerState.stopped;
   Duration _pos = Duration.zero;
@@ -1061,13 +1065,20 @@ class _VoiceContentState extends State<_VoiceContent> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _subs.add(_player.onPlayerStateChanged.listen((s) { if (mounted) setState(() => _state = s); }));
     _subs.add(_player.onPositionChanged.listen((p) { if (mounted) setState(() => _pos = p); }));
     _subs.add(_player.onPlayerComplete.listen((_) { if (mounted) setState(() => _pos = Duration.zero); }));
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_inBackground(state) && _state == PlayerState.playing) _player.pause();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final s in _subs) { s.cancel(); }
     _player.dispose();
     super.dispose();
@@ -1091,6 +1102,7 @@ class _VoiceContentState extends State<_VoiceContent> {
       ScaffoldMessenger.of(context).showSnackBar(appSnackBar(content: const Text('Voice note could not be loaded')));
       return;
     }
+    if (_inBackground(WidgetsBinding.instance.lifecycleState)) return; // left the app while it was loading
     // Playing it is revealing it: the timer of a partner's voice note starts now.
     if (!widget.mine && !widget.message.isSeen) context.read<ChatBloc>().add(ChatMediaRevealed(widget.message.id));
     // Played straight from memory: the decrypted audio is never written to a file.

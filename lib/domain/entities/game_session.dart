@@ -6,7 +6,8 @@ enum GameType {
   wouldYouRather('would_you_rather', 'Would you rather', '🤔'),
   cards('cards', 'Conversation cards', '🃏'),
   slap('slap', 'Slap fight', '🖐️'),
-  penFight('pen_fight', 'Pen fight', '🖊️');
+  penFight('pen_fight', 'Pen fight', '🖊️'),
+  race('race', 'Delivery race', '🛵');
 
   const GameType(this.key, this.title, this.emoji);
 

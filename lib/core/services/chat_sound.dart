@@ -54,10 +54,8 @@ class ChatSound {
       usageType: AndroidUsageType.assistanceSonification,
       audioFocus: AndroidAudioFocus.none,
     ),
-    iOS: AudioContextIOS(
-      category: AVAudioSessionCategory.ambient,
-      options: const {AVAudioSessionOptions.mixWithOthers},
-    ),
+    // Naming the mix option as well fails an assert in debug builds: ambient already mixes.
+    iOS: AudioContextIOS(category: AVAudioSessionCategory.ambient),
   );
 
   final _players = <ChatCue, _Player>{};

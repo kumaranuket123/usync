@@ -158,13 +158,14 @@ class CoupleChannel {
   /// A hug or a kiss in the slap fight (its own event, so builds that only know slaps ignore it).
   static const affection   = 'affection';
   static const pen         = 'pen';
+  static const race        = 'race';
   static const chatDelete  = 'chat_delete';
   static const chatClear   = 'chat_clear';
   /// "Is typing" in the chat: a signal only (who, and typing or not), never any text, and never stored.
   static const chatTyping  = 'chat_typing';
 
   final Map<String, StreamController<Map<String, dynamic>>> _events = {
-    for (final e in [touch, strokeStart, strokeChunk, strokeEnd, canvasClear, slap, affection, pen, chatDelete, chatClear, chatTyping])
+    for (final e in [touch, strokeStart, strokeChunk, strokeEnd, canvasClear, slap, affection, pen, race, chatDelete, chatClear, chatTyping])
       e: StreamController<Map<String, dynamic>>.broadcast(),
   };
 

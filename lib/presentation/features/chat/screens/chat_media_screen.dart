@@ -192,7 +192,7 @@ class _Voices extends StatefulWidget {
   State<_Voices> createState() => _VoicesState();
 }
 
-class _VoicesState extends State<_Voices> {
+class _VoicesState extends State<_Voices> with WidgetsBindingObserver {
   final _player = AudioPlayer();
   final _subs = <StreamSubscription<dynamic>>[];
   String? _current;
@@ -201,9 +201,19 @@ class _VoicesState extends State<_Voices> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _subs.add(_player.onPlayerStateChanged.listen((s) {
       if (mounted) setState(() => _playing = s == PlayerState.playing);
     }));
+  }
+
+  /// The app is not on screen (a notification shade over it does not count).
+  static bool _inBackground(AppLifecycleState? state) =>
+      state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_inBackground(state) && _playing) _player.pause();
   }
 
   @override
@@ -218,6 +228,7 @@ class _VoicesState extends State<_Voices> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final s in _subs) {
       s.cancel();
     }
@@ -237,6 +248,7 @@ class _VoicesState extends State<_Voices> {
       messenger.showSnackBar(appSnackBar(content: const Text('Voice note could not be loaded')));
       return;
     }
+    if (_inBackground(WidgetsBinding.instance.lifecycleState)) return; // left the app while it was loading
     // Playing it is revealing it, as in the chat.
     if (!m.isMine(widget.state.userId) && !m.isSeen) bloc.add(MediaRevealed(m.id));
     try {

@@ -19,6 +19,7 @@ import '../../presentation/features/chat/screens/chat_screen.dart';
 import '../../presentation/features/games/screens/cards_screen.dart';
 import '../../presentation/features/games/screens/games_hub_screen.dart';
 import '../../presentation/features/games/screens/quiz_screen.dart';
+import '../../presentation/features/games/screens/race_screen.dart';
 import '../../presentation/features/games/screens/pen_fight_screen.dart';
 import '../../presentation/features/games/screens/slap_screen.dart';
 import '../../presentation/features/games/screens/tic_tac_toe_screen.dart';
@@ -170,6 +171,11 @@ abstract final class AppRouter {
         path: RouteNames.penFight,
         parentNavigatorKey: _rootKey,
         builder: (_, __) => const PenFightScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.race,
+        parentNavigatorKey: _rootKey,
+        builder: (_, __) => const RaceScreen(),
       ),
       GoRoute(
         path: RouteNames.quiz,

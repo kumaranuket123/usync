@@ -35,6 +35,7 @@ class _GamesBody extends StatelessWidget {
     GameType.cards => RouteNames.cards,
     GameType.slap => RouteNames.slap,
     GameType.penFight => RouteNames.penFight,
+    GameType.race => RouteNames.race,
   };
 
   @override
